@@ -3,10 +3,14 @@
 Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem Handy wie eine App installieren.
 
 ## Funktionen
-- Terminarten: Kundentermin (grün) und Arbeitstermin (orange)
-- Pflichtfelder: Terminart, Datum, Beginn, Ende, zuständige Person; beim Kundentermin zusätzlich Kunde, Adresse, Telefonnummer
+- Terminarten: Übersiedlung, Transport, HV aufstellen, Punschlieferungen, Räumungen, Besichtigung, Dove Tour, Wahlplakatständer, Lager (jede mit eigener Farbe)
+- Pflichtfelder für alle: Terminart, Datum, Beginn, Ende, zuständige Person
+  - Übersiedlung: Kunde, Adresse von, Adresse nach (Telefon freiwillig), dazu Strecke in Google Maps
+  - Dove Tour: Filiale von (Rossmann/DM), Stadt, Filiale (Adresse)
+  - Lager: keine Zusatzfelder
+  - alle anderen: Kunde, Adresse (Telefon freiwillig)
 - Tages-, Wochen- und Monatsansicht, Filter nach Person und Terminart
-- Adresse öffnet Google Maps, Telefonnummer startet einen Anruf
+- Jede Adresse öffnet Google Maps, Telefonnummer startet einen Anruf
 - Erinnerungen am Vortag und vor dem Termin (vorerst nur, solange die App geöffnet ist)
 - Sicherung als Datei und Wiederherstellen
 

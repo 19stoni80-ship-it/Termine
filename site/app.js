@@ -1,11 +1,44 @@
 'use strict';
 
 /* ---------- Konfiguration ---------- */
+// Zusatzfelder je Terminart. map: true = Klick öffnet Google Maps
+const FIELDS = {
+  customer:    { label: 'Kunde', type: 'text' },
+  phone:       { label: 'Telefonnummer', type: 'tel' },
+  address:     { label: 'Adresse', type: 'text', map: true },
+  fromAddress: { label: 'Adresse von', type: 'text', map: true },
+  toAddress:   { label: 'Adresse nach', type: 'text', map: true },
+  chain:       { label: 'Filiale von', type: 'select', options: ['Rossmann', 'DM'] },
+  city:        { label: 'Stadt', type: 'text' },
+  branch:      { label: 'Filiale (Adresse)', type: 'text', map: true },
+};
+// fields: [Feld, Pflicht?]
+const CUSTOMER = [['customer', true], ['address', true], ['phone', false]];
 const TYPES = [
-  { id: 'kunde',  name: 'Kundentermin', color: '#1f7a4d', customerFields: true },
-  { id: 'arbeit', name: 'Arbeitstermin', color: '#b4651a', customerFields: false },
+  { id: 'uebersiedlung', name: 'Übersiedlung',      color: '#1f5fa8', fields: [['customer', true], ['fromAddress', true], ['toAddress', true], ['phone', false]] },
+  { id: 'transport',     name: 'Transport',         color: '#0e7c86', fields: CUSTOMER },
+  { id: 'hv',            name: 'HV aufstellen',     color: '#6a3fb5', fields: CUSTOMER },
+  { id: 'punsch',        name: 'Punschlieferungen', color: '#b3261e', fields: CUSTOMER },
+  { id: 'raeumung',      name: 'Räumungen',         color: '#8a5a2b', fields: CUSTOMER },
+  { id: 'besichtigung',  name: 'Besichtigung',      color: '#1f7a4d', fields: CUSTOMER },
+  { id: 'dove',          name: 'Dove Tour',         color: '#c2185b', fields: [['chain', true], ['city', true], ['branch', true]] },
+  { id: 'wahlplakat',    name: 'Wahlplakatständer', color: '#b4651a', fields: CUSTOMER },
+  { id: 'lager',         name: 'Lager',             color: '#5f6b7a', fields: [] },
 ];
-const typeById = id => TYPES.find(t => t.id === id) || TYPES[0];
+const OTHER = { id: '', name: 'Sonstiges', color: '#98a2b3', fields: [['customer', false], ['address', false], ['phone', false]] };
+const typeById = id => TYPES.find(t => t.id === id) || OTHER;
+const ALL_FIELDS = Object.keys(FIELDS);
+const mapUrl = a => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
+const routeUrl = (a, b) => `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(a)}&destination=${encodeURIComponent(b)}`;
+function eventTitle(ev) {
+  if (ev.customer) return ev.customer;
+  if (ev.chain) return `${ev.chain} ${ev.city || ''}`.trim();
+  return ev.note?.split('\n')[0] || typeById(ev.type).name;
+}
+function eventPlace(ev) {
+  if (ev.fromAddress) return `${ev.fromAddress} → ${ev.toAddress}`;
+  return ev.address || ev.branch || '';
+}
 
 /* ---------- Speicher (vorerst nur auf diesem Gerät) ---------- */
 const store = {
@@ -70,8 +103,8 @@ function refreshSelects() {
 /* ---------- Darstellung ---------- */
 function eventHtml(ev) {
   const t = typeById(ev.type);
-  const title = t.customerFields ? ev.customer : (ev.note?.split('\n')[0] || t.name);
-  const meta = [ev.person, t.customerFields ? ev.address : ''].filter(Boolean).join(' · ');
+  const title = eventTitle(ev);
+  const meta = [ev.person, eventPlace(ev)].filter(Boolean).join(' · ');
   return `<button class="event" style="--c:${t.color}" data-id="${esc(ev.id)}">
     <span class="time">${esc(ev.start)}–${esc(ev.end)}</span>
     <span class="info"><span class="badge" style="--c:${t.color}">${esc(t.name)}</span>
@@ -109,7 +142,7 @@ function render() {
       const evs = eventsOn(iso, list);
       const chips = evs.slice(0, 3).map(ev => {
         const t = typeById(ev.type);
-        return `<span class="chip" style="--c:${t.color}">${esc(ev.start)} ${esc(t.customerFields ? ev.customer : t.name)}</span>`;
+        return `<span class="chip" style="--c:${t.color}">${esc(ev.start)} ${esc(eventTitle(ev))}</span>`;
       }).join('');
       html += `<button class="cell ${d.getMonth() !== cursor.getMonth() ? 'other' : ''} ${iso === todayIso() ? 'today' : ''}" data-date="${iso}">
         <span class="num">${d.getDate()}</span>${chips}${evs.length > 3 ? `<div class="more">+${evs.length - 3}</div>` : ''}</button>`;
@@ -129,9 +162,20 @@ function move(dir) {
 const form = $('#formEvent');
 let editingId = null;
 
-function updateCustomerFields() {
-  const show = typeById(form.type.value).customerFields;
-  form.querySelector('.customer').hidden = !show;
+function updateExtraFields() {
+  const t = typeById(form.type.value);
+  const box = form.querySelector('.extra');
+  const values = {};
+  box.querySelectorAll('[name]').forEach(el => values[el.name] = el.value);
+  box.innerHTML = t.fields.map(([k, req]) => {
+    const f = FIELDS[k];
+    const input = f.type === 'select'
+      ? `<select name="${k}"><option value="">Bitte wählen …</option>${f.options.map(o => `<option>${esc(o)}</option>`).join('')}</select>`
+      : `<input type="${f.type}" name="${k}" autocomplete="off">`;
+    return `<label>${esc(f.label)}${req ? ' *' : ''}${input}</label>`;
+  }).join('');
+  box.hidden = !t.fields.length;
+  box.querySelectorAll('[name]').forEach(el => { if (values[el.name]) el.value = values[el.name]; });
 }
 function openForm(ev) {
   editingId = ev?.id || null;
@@ -140,16 +184,18 @@ function openForm(ev) {
   form.reset();
   const base = ev || { type: TYPES[0].id, date: isoDate(cursor), start: '08:00', end: '09:00',
     person: settings.me && settings.people.includes(settings.me) ? settings.me : '' };
-  for (const k of ['type', 'date', 'start', 'end', 'person', 'customer', 'address', 'phone', 'note']) form[k].value = base[k] || '';
+  for (const k of ['type', 'date', 'start', 'end', 'person', 'note']) form[k].value = base[k] || '';
+  form.querySelector('.extra').innerHTML = '';
+  updateExtraFields();
+  form.querySelectorAll('.extra [name]').forEach(el => el.value = base[el.name] || '');
   form.querySelectorAll('.invalid').forEach(el => el.classList.remove('invalid'));
   $('#formError').hidden = true;
   $('#btnDelete').hidden = !ev;
-  updateCustomerFields();
   $('#dlgEvent').showModal();
 }
 function validate() {
   const t = typeById(form.type.value);
-  const required = ['type', 'date', 'start', 'end', 'person', ...(t.customerFields ? ['customer', 'address', 'phone'] : [])];
+  const required = ['type', 'date', 'start', 'end', 'person', ...t.fields.filter(([, r]) => r).map(([k]) => k)];
   const missing = [];
   form.querySelectorAll('.invalid').forEach(el => el.classList.remove('invalid'));
   for (const k of required) {
@@ -170,7 +216,8 @@ form.addEventListener('submit', e => {
   const t = typeById(form.type.value);
   const data = {};
   for (const k of ['type', 'date', 'start', 'end', 'person', 'note']) data[k] = form[k].value.trim();
-  for (const k of ['customer', 'address', 'phone']) data[k] = t.customerFields ? form[k].value.trim() : '';
+  const own = t.fields.map(([k]) => k);
+  for (const k of ALL_FIELDS) data[k] = own.includes(k) ? form[k].value.trim() : '';
   if (editingId) {
     const i = events.findIndex(x => x.id === editingId);
     events[i] = { ...events[i], ...data, updated: Date.now() };
@@ -182,7 +229,7 @@ form.addEventListener('submit', e => {
   cursor = parseDate(data.date);
   render();
 });
-form.type.addEventListener('change', updateCustomerFields);
+form.type.addEventListener('change', updateExtraFields);
 form.addEventListener('input', e => e.target.classList.remove('invalid'));
 $('#btnCancel').onclick = () => $('#dlgEvent').close();
 $('#btnDelete').onclick = () => {
@@ -203,13 +250,16 @@ function openDetail(id) {
     ['Zeit', `${esc(ev.start)} – ${esc(ev.end)} Uhr`],
     ['Zuständig', esc(ev.person)],
   ];
-  if (t.customerFields) {
-    rows.push(['Kunde', esc(ev.customer)]);
-    rows.push(['Adresse', `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.address)}" target="_blank" rel="noopener">${esc(ev.address)}</a>`]);
-    rows.push(['Telefon', `<a href="tel:${esc(ev.phone.replace(/[^\d+]/g, ''))}">${esc(ev.phone)}</a>`]);
+  for (const [k] of t.fields) {
+    const v = ev[k]; if (!v) continue;
+    const f = FIELDS[k];
+    if (k === 'phone') rows.push([f.label, `<a href="tel:${esc(v.replace(/[^\d+]/g, ''))}">${esc(v)}</a>`]);
+    else if (f.map) rows.push([f.label, `<a href="${mapUrl(v)}" target="_blank" rel="noopener">${esc(v)}</a>`]);
+    else rows.push([f.label, esc(v)]);
   }
+  if (ev.fromAddress && ev.toAddress) rows.push(['Route', `<a href="${routeUrl(ev.fromAddress, ev.toAddress)}" target="_blank" rel="noopener">Strecke in Google Maps</a>`]);
   if (ev.note) rows.push(['Notiz', esc(ev.note).replace(/\n/g, '<br>')]);
-  $('#detailBody').innerHTML = `<div class="detail"><h3>${esc(t.customerFields ? ev.customer : t.name)}</h3>
+  $('#detailBody').innerHTML = `<div class="detail"><h3>${esc(eventTitle(ev))}</h3>
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>`;
   $('#dlgDetail').showModal();
 }
@@ -291,7 +341,7 @@ function checkReminders() {
     const start = eventStart(ev);
     if (start < now) continue;
     const t = typeById(ev.type);
-    const what = `${t.name}${t.customerFields ? ': ' + ev.customer : ''}`;
+    const what = `${t.name}: ${eventTitle(ev)}`;
     const stamp = `${ev.date}T${ev.start}`;
     if (settings.remindDay) {
       const [h, m] = settings.remindDayTime.split(':').map(Number);
@@ -302,7 +352,7 @@ function checkReminders() {
     if (settings.remindBefore) {
       const at = new Date(start.getTime() - settings.remindMinutes * 60000);
       const key = `${ev.id}|before|${stamp}`;
-      if (now >= at && !sent[key]) { notify(`In ${Math.round((start - now) / 60000)} Min.: ${what}`, `${ev.start} Uhr · ${ev.person}${ev.address ? ' · ' + ev.address : ''}`, key); sent[key] = 1; }
+      if (now >= at && !sent[key]) { notify(`In ${Math.round((start - now) / 60000)} Min.: ${what}`, `${ev.start} Uhr · ${ev.person}${eventPlace(ev) ? ' · ' + eventPlace(ev) : ''}`, key); sent[key] = 1; }
     }
   }
   store.set('sent', sent);

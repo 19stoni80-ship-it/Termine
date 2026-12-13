@@ -75,7 +75,8 @@ form input:not([type=checkbox]):not(.inline), form select:not(.inline), form tex
 .row { display: flex; gap: 10px; }
 .row label { flex: 1; }
 fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 10px 12px; }
-fieldset.customer { border-color: var(--kunde); }
+fieldset.extra { border-color: var(--primary); }
+fieldset[hidden] { display: none; }
 .check { display: flex !important; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text) !important; }
 .req { color: var(--danger); }
 .invalid { border-color: var(--danger) !important; background: #fdf1f0 !important; }
