@@ -14,13 +14,14 @@ const FIELDS = {
 };
 // fields: [Feld, Pflicht?]
 const CUSTOMER = [['customer', true], ['address', true], ['phone', false]];
+const CUSTOMER_PHONE = [['customer', true], ['address', true], ['phone', true]];
 const TYPES = [
-  { id: 'uebersiedlung', name: 'Übersiedlung',      color: '#1f5fa8', fields: [['customer', true], ['fromAddress', true], ['toAddress', true], ['phone', false]] },
+  { id: 'uebersiedlung', name: 'Übersiedlung',      color: '#1f5fa8', fields: [['customer', true], ['fromAddress', true], ['toAddress', true], ['phone', true]] },
   { id: 'transport',     name: 'Transport',         color: '#0e7c86', fields: CUSTOMER },
   { id: 'hv',            name: 'HV aufstellen',     color: '#6a3fb5', fields: CUSTOMER },
   { id: 'punsch',        name: 'Punschlieferungen', color: '#b3261e', fields: CUSTOMER },
-  { id: 'raeumung',      name: 'Räumungen',         color: '#8a5a2b', fields: CUSTOMER },
-  { id: 'besichtigung',  name: 'Besichtigung',      color: '#1f7a4d', fields: CUSTOMER },
+  { id: 'raeumung',      name: 'Räumungen',         color: '#8a5a2b', fields: CUSTOMER_PHONE },
+  { id: 'besichtigung',  name: 'Besichtigung',      color: '#1f7a4d', fields: CUSTOMER_PHONE },
   { id: 'dove',          name: 'Dove Tour',         color: '#c2185b', fields: [['chain', true], ['city', true], ['branch', true]] },
   { id: 'wahlplakat',    name: 'Wahlplakatständer', color: '#b4651a', fields: CUSTOMER },
   { id: 'lager',         name: 'Lager',             color: '#5f6b7a', fields: [] },
