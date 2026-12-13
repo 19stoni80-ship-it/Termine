@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Termine</title>
+<meta name="theme-color" content="#1f5fa8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>Termine</h1>
+  <button id="btnSettings" class="icon-btn" aria-label="Einstellungen">⚙︎</button>
+</header>
+
+<nav class="toolbar">
+  <div class="seg" role="tablist">
+    <button data-view="day" class="active">Tag</button>
+    <button data-view="week">Woche</button>
+    <button data-view="month">Monat</button>
+  </div>
+  <div class="nav-date">
+    <button id="btnPrev" aria-label="Zurück">‹</button>
+    <button id="btnToday">Heute</button>
+    <button id="btnNext" aria-label="Weiter">›</button>
+  </div>
+  <div class="filters">
+    <select id="filterPerson" aria-label="Filter Person"><option value="">Alle Personen</option></select>
+    <select id="filterType" aria-label="Filter Terminart"><option value="">Alle Terminarten</option></select>
+  </div>
+</nav>
+
+<main>
+  <h2 id="rangeTitle"></h2>
+  <div id="view"></div>
+</main>
+
+<button id="btnAdd" class="fab" aria-label="Neuer Termin">+</button>
+
+<!-- Termin-Formular -->
+<dialog id="dlgEvent">
+  <form id="formEvent" novalidate>
+    <h3 id="formTitle">Neuer Termin</h3>
+    <label>Terminart *
+      <select name="type" required></select>
+    </label>
+    <div class="row">
+      <label>Datum *<input type="date" name="date" required></label>
+    </div>
+    <div class="row">
+      <label>Beginn *<input type="time" name="start" required></label>
+      <label>Ende *<input type="time" name="end" required></label>
+    </div>
+    <label>Zuständige Person *
+      <select name="person" required></select>
+    </label>
+    <fieldset class="customer">
+      <label>Kunde <span class="req">*</span><input type="text" name="customer" autocomplete="off"></label>
+      <label>Adresse <span class="req">*</span><input type="text" name="address" autocomplete="off"></label>
+      <label>Telefonnummer <span class="req">*</span><input type="tel" name="phone" autocomplete="off"></label>
+    </fieldset>
+    <label>Notiz<textarea name="note" rows="3"></textarea></label>
+    <p id="formError" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="btnDelete" class="danger" hidden>Löschen</button>
+      <span class="spacer"></span>
+      <button type="button" id="btnCancel">Abbrechen</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Termin-Details -->
+<dialog id="dlgDetail">
+  <div id="detailBody"></div>
+  <div class="actions">
+    <span class="spacer"></span>
+    <button type="button" id="btnDetailClose">Schließen</button>
+    <button type="button" id="btnDetailEdit" class="primary">Bearbeiten</button>
+  </div>
+</dialog>
+
+<!-- Einstellungen -->
+<dialog id="dlgSettings">
+  <form id="formSettings" method="dialog">
+    <h3>Einstellungen</h3>
+    <label>Personen (eine pro Zeile)
+      <textarea name="people" rows="6"></textarea>
+    </label>
+    <fieldset>
+      <legend>Erinnerungen</legend>
+      <label class="check"><input type="checkbox" name="remindDay"> Am Vortag um
+        <input type="time" name="remindDayTime" class="inline"></label>
+      <label class="check"><input type="checkbox" name="remindBefore">
+        <input type="number" name="remindMinutes" min="5" max="600" step="5" class="inline num"> Minuten vorher</label>
+      <label class="check"><input type="checkbox" name="onlyMine"> Nur für meine Termine, ich bin:
+        <select name="me" class="inline"></select></label>
+      <button type="button" id="btnNotify">Benachrichtigungen erlauben</button>
+      <p class="hint">Erinnerungen kommen vorerst nur, solange die App geöffnet ist.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Datensicherung</legend>
+      <p class="hint">Die Termine sind vorerst nur auf diesem Gerät gespeichert.</p>
+      <div class="actions">
+        <button type="button" id="btnExport">Sichern (Datei)</button>
+        <label class="file-btn">Wiederherstellen<input type="file" id="fileImport" accept="application/json"></label>
+      </div>
+    </fieldset>
+    <div class="actions">
+      <span class="spacer"></span>
+      <button type="button" id="btnSettingsCancel">Abbrechen</button>
+      <button type="submit" class="primary" value="save">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
