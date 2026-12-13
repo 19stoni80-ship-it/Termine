@@ -375,7 +375,12 @@ $('#view').addEventListener('click', e => {
 });
 
 /* ---------- Start ---------- */
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => reg.update()).catch(() => {});
+  // Neue Version aktiv geworden: Seite einmal neu laden
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+}
 refreshSelects();
 render();
 checkReminders();
