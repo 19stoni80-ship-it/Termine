@@ -1,0 +1,56 @@
+name: Deploy auf den Testserver
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "Dockerfile"
+      - "compose.yml"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-termine
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HAS_KEY: ${{ secrets.DEPLOY_KEY != '' }}
+    steps:
+      - name: Hinweis, falls noch nicht eingerichtet
+        if: env.HAS_KEY != 'true'
+        run: echo "Automatischer Deploy ist noch nicht eingerichtet (setup-autodeploy.ps1 ausführen). Übersprungen."
+
+      - name: Code holen
+        if: env.HAS_KEY == 'true'
+        uses: actions/checkout@v4
+
+      - name: SSH-Zugang vorbereiten
+        if: env.HAS_KEY == 'true'
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Auf den Server übertragen und neu starten
+        if: env.HAS_KEY == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          tar -czf - site Dockerfile compose.yml \
+            | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$DEPLOY_HOST"
+
+      - name: Seite prüfen
+        if: env.HAS_KEY == 'true'
+        continue-on-error: true
+        run: |
+          sleep 5
+          curl -fsSI https://termine.tonisteiner.com | head -n 5

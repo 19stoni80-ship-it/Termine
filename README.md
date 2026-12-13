@@ -16,3 +16,18 @@ Die Termine werden **nur auf dem jeweiligen Gerät** gespeichert. Die Verbindung
 ## Auf dem Handy installieren
 - **iPhone (Safari):** Seite öffnen → Teilen-Symbol → „Zum Home-Bildschirm“
 - **Android (Chrome):** Seite öffnen → Menü ⋮ → „App installieren“ bzw. „Zum Startbildschirm hinzufügen“
+
+## Testserver
+Die App läuft als kleiner Caddy-Container `termine` auf dem Testserver (gleicher Aufbau wie bei Die Erben 1980), Adresse **https://termine.tonisteiner.com**.
+
+| Pfad | Zweck |
+|---|---|
+| `site/` | Die komplette App |
+| `Dockerfile`, `compose.yml` | Container `termine` im Docker-Netz `web`, ohne Port nach außen |
+| `deploy.ps1` | Erster bzw. manueller Deploy vom eigenen Rechner (nutzt den SSH-Eintrag `tonisteiner`) |
+| `deploy/caddy-add.sh` | Trägt die Domain einmalig in die Caddy-Konfiguration ein |
+| `setup-autodeploy.ps1` | Einmalige Einrichtung des automatischen Deploys |
+| `deploy/server-deploy.sh` | Empfangsskript am Server (`/opt/apps/termine/`) |
+| `.github/workflows/deploy.yml` | Automatischer Deploy bei jedem Push auf `main` (nach der Einrichtung) |
+
+Serveradresse und Schlüssel stehen bewusst **nicht** im Repository, sondern nur als GitHub-Secrets (`DEPLOY_KEY`, `KNOWN_HOSTS`, `DEPLOY_HOST`).
