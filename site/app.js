@@ -125,13 +125,15 @@ function render() {
   document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   const list = filtered();
   const v = $('#view');
+  renderSidebar();
   if (view === 'day') {
     $('#rangeTitle').textContent = fmtLong(cursor);
-    v.innerHTML = dayGroupHtml(cursor, list, '');
+    v.innerHTML = DESK.matches ? renderDesktopGrid(list) : dayGroupHtml(cursor, list, '');
   } else if (view === 'week') {
     const s = startOfWeek(cursor), e = addDays(s, 6);
     $('#rangeTitle').textContent = `${s.toLocaleDateString('de-AT')} – ${e.toLocaleDateString('de-AT')}`;
-    v.innerHTML = [...Array(7)].map((_, i) => { const d = addDays(s, i); return dayGroupHtml(d, list, fmtShort(d)); }).join('');
+    v.innerHTML = DESK.matches ? renderDesktopGrid(list)
+      : [...Array(7)].map((_, i) => { const d = addDays(s, i); return dayGroupHtml(d, list, fmtShort(d)); }).join('');
   } else {
     $('#rangeTitle').textContent = fmtMonth(cursor);
     const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
@@ -141,12 +143,13 @@ function render() {
       const d = addDays(s, i), iso = isoDate(d);
       if (i >= 35 && d.getMonth() !== cursor.getMonth()) break;
       const evs = eventsOn(iso, list);
-      const chips = evs.slice(0, 3).map(ev => {
+      const max = DESK.matches ? 4 : 3;
+      const chips = evs.slice(0, max).map(ev => {
         const t = typeById(ev.type);
         return `<span class="chip" style="--c:${t.color}">${esc(ev.start)} ${esc(eventTitle(ev))}</span>`;
       }).join('');
       html += `<button class="cell ${d.getMonth() !== cursor.getMonth() ? 'other' : ''} ${iso === todayIso() ? 'today' : ''}" data-date="${iso}">
-        <span class="num">${d.getDate()}</span>${chips}${evs.length > 3 ? `<div class="more">+${evs.length - 3}</div>` : ''}</button>`;
+        <span class="num">${d.getDate()}</span>${chips}${evs.length > max ? `<div class="more">+${evs.length - max} weitere</div>` : ''}</button>`;
     }
     v.innerHTML = `<div class="month">${html}</div>`;
   }
@@ -178,13 +181,13 @@ function updateExtraFields() {
   box.hidden = !t.fields.length;
   box.querySelectorAll('[name]').forEach(el => { if (values[el.name]) el.value = values[el.name]; });
 }
-function openForm(ev) {
+function openForm(ev, preset = {}) {
   editingId = ev?.id || null;
   refreshSelects();
   $('#formTitle').textContent = ev ? 'Termin bearbeiten' : 'Neuer Termin';
   form.reset();
   const base = ev || { type: TYPES[0].id, date: isoDate(cursor), start: '08:00', end: '09:00',
-    person: settings.me && settings.people.includes(settings.me) ? settings.me : '' };
+    person: settings.me && settings.people.includes(settings.me) ? settings.me : '', ...preset };
   for (const k of ['type', 'date', 'start', 'end', 'person', 'note']) form[k].value = base[k] || '';
   form.querySelector('.extra').innerHTML = '';
   updateExtraFields();
@@ -359,6 +362,121 @@ function checkReminders() {
   store.set('sent', sent);
 }
 
+
+/* ---------- PC-Ansicht: Zeitraster, Mini-Kalender, Legende ---------- */
+const DESK = matchMedia('(min-width: 900px)');
+const H_START = 6, H_END = 22, H_PX = 52; // sichtbare Stunden und Höhe pro Stunde
+const toMin = hhmm => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
+const fromMin = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+
+// Überlappende Termine nebeneinander legen
+function layoutColumn(evs) {
+  const items = evs.map(ev => ({ ev, s: toMin(ev.start), e: Math.max(toMin(ev.end), toMin(ev.start) + 15) }))
+    .sort((a, b) => a.s - b.s || b.e - a.e);
+  let cluster = [], clusterEnd = -1;
+  const flush = () => { const n = Math.max(...cluster.map(i => i.lane)) + 1; cluster.forEach(i => i.lanes = n); cluster = []; };
+  for (const it of items) {
+    if (cluster.length && it.s >= clusterEnd) flush();
+    const used = new Set(cluster.filter(c => c.e > it.s).map(c => c.lane));
+    it.lane = 0; while (used.has(it.lane)) it.lane++;
+    cluster.push(it); clusterEnd = Math.max(clusterEnd, it.e);
+  }
+  if (cluster.length) flush();
+  return items;
+}
+
+function timeGridHtml(columns, list) {
+  const hours = [];
+  for (let h = H_START; h < H_END; h++) hours.push(h);
+  const height = (H_END - H_START) * H_PX;
+  const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
+  const head = columns.map(c => `<div class="tg-head ${c.today ? 'today' : ''}">${c.label}</div>`).join('');
+  const cols = columns.map(c => {
+    const evs = layoutColumn(list.filter(c.match)).map(({ ev, s, e, lane, lanes }) => {
+      const t = typeById(ev.type);
+      const top = Math.max(0, (s - H_START * 60) / 60 * H_PX);
+      const bottom = Math.min(height, (e - H_START * 60) / 60 * H_PX);
+      if (bottom <= 0 || top >= height) return '';
+      const w = 100 / lanes;
+      const place = eventPlace(ev);
+      const h = Math.max(bottom - top - 2, 20);
+      return `<button class="tg-ev event-tile ${h < 60 ? 'short' : ''}" data-id="${esc(ev.id)}" style="--c:${t.color};top:${top}px;height:${h}px;left:calc(${lane * w}% + 2px);width:calc(${w}% - 4px)" title="${esc(t.name)} · ${esc(eventTitle(ev))}">
+        <span class="tg-time">${esc(ev.start)}–${esc(ev.end)}</span>
+        <span class="tg-title">${esc(eventTitle(ev))}</span>
+        <span class="tg-meta">${esc(t.name)}${c.showPerson ? ' · ' + esc(ev.person) : ''}</span>
+        ${place ? `<span class="tg-meta">${esc(place)}</span>` : ''}
+      </button>`;
+    }).join('');
+    const nowLine = c.today && nowMin >= H_START * 60 && nowMin <= H_END * 60
+      ? `<div class="tg-now" style="top:${(nowMin - H_START * 60) / 60 * H_PX}px"></div>` : '';
+    return `<div class="tg-col ${c.today ? 'today' : ''}" data-date="${c.date}" data-person="${esc(c.person || '')}" style="height:${height}px">${evs}${nowLine}</div>`;
+  }).join('');
+  const axis = hours.map(h => `<div class="tg-hour" style="height:${H_PX}px">${pad(h)}:00</div>`).join('');
+  return `<div class="tg" style="--cols:${columns.length};--hpx:${H_PX}px">
+    <div class="tg-corner"></div>${head}
+    <div class="tg-axis">${axis}</div>${cols}
+  </div>`;
+}
+
+function renderDesktopGrid(list) {
+  if (view === 'day') {
+    const iso = isoDate(cursor);
+    const p = $('#filterPerson').value;
+    const people = p ? [p] : settings.people;
+    const cols = people.map(person => ({ label: esc(person), date: iso, person, today: iso === todayIso(),
+      match: e => e.date === iso && e.person === person }));
+    const others = list.filter(e => e.date === iso && !people.includes(e.person));
+    if (others.length) cols.push({ label: 'Andere', date: iso, today: iso === todayIso(), showPerson: true,
+      match: e => e.date === iso && !people.includes(e.person) });
+    return timeGridHtml(cols, list);
+  }
+  const s = startOfWeek(cursor);
+  const cols = [...Array(7)].map((_, i) => {
+    const d = addDays(s, i), iso = isoDate(d);
+    return { label: `${d.toLocaleDateString('de-AT', { weekday: 'short' })} <b>${d.getDate()}.${d.getMonth() + 1}.</b>`,
+      date: iso, today: iso === todayIso(), showPerson: true, match: e => e.date === iso };
+  });
+  return timeGridHtml(cols, list);
+}
+
+function renderSidebar() {
+  if (!DESK.matches) return;
+  // Mini-Kalender
+  const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+  const s = startOfWeek(first);
+  const busy = new Set(filtered().map(e => e.date));
+  let html = `<div class="mini-title">${esc(fmtMonth(cursor))}</div><div class="mini-grid">` +
+    ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(d => `<span class="mini-wd">${d}</span>`).join('');
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(s, i), iso = isoDate(d);
+    if (i >= 35 && d.getMonth() !== cursor.getMonth()) break;
+    const cls = [d.getMonth() !== cursor.getMonth() ? 'other' : '', iso === todayIso() ? 'today' : '',
+      iso === isoDate(cursor) ? 'sel' : '', busy.has(iso) ? 'busy' : ''].join(' ');
+    html += `<button class="mini-day ${cls}" data-date="${iso}">${d.getDate()}</button>`;
+  }
+  $('#mini').innerHTML = html + '</div>';
+  // Legende Terminarten (klickbar = Filter)
+  const ft = $('#filterType').value;
+  const counts = {};
+  events.forEach(e => counts[e.type] = (counts[e.type] || 0) + 1);
+  $('#legend').innerHTML = TYPES.map(t => `<button class="leg ${ft === t.id ? 'on' : ''} ${ft && ft !== t.id ? 'off' : ''}" data-type="${t.id}">
+    <span class="dot" style="--c:${t.color}"></span>${esc(t.name)}<span class="cnt">${counts[t.id] || ''}</span></button>`).join('');
+  const fp = $('#filterPerson').value;
+  $('#peopleLegend').innerHTML = settings.people.map(p => `<button class="leg ${fp === p ? 'on' : ''} ${fp && fp !== p ? 'off' : ''}" data-person="${esc(p)}">
+    <span class="avatar">${esc(p.slice(0, 1).toUpperCase())}</span>${esc(p)}</button>`).join('');
+}
+
+$('#sidebar').addEventListener('click', e => {
+  const day = e.target.closest('.mini-day');
+  if (day) { cursor = parseDate(day.dataset.date); if (view === 'month') view = 'day'; return render(); }
+  const ty = e.target.closest('[data-type]');
+  if (ty) { const f = $('#filterType'); f.value = f.value === ty.dataset.type ? '' : ty.dataset.type; return render(); }
+  const pe = e.target.closest('[data-person]');
+  if (pe) { const f = $('#filterPerson'); f.value = f.value === pe.dataset.person ? '' : pe.dataset.person; return render(); }
+});
+$('#btnAddSide').onclick = () => openForm(null);
+DESK.addEventListener('change', () => render());
+
 /* ---------- Ereignisse ---------- */
 document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { view = b.dataset.view; render(); });
 $('#btnPrev').onclick = () => move(-1);
@@ -369,8 +487,16 @@ $('#filterType').onchange = render;
 $('#btnAdd').onclick = () => openForm(null);
 $('#btnSettings').onclick = openSettings;
 $('#view').addEventListener('click', e => {
-  const ev = e.target.closest('.event');
+  const ev = e.target.closest('.event, .event-tile');
   if (ev) return openDetail(ev.dataset.id);
+  const col = e.target.closest('.tg-col');
+  if (col) { // Klick in eine freie Stelle im Raster: neuer Termin zu dieser Zeit
+    const y = e.clientY - col.getBoundingClientRect().top;
+    const m = Math.min(Math.max(H_START * 60 + Math.floor(y / H_PX * 2) * 30, 0), 23 * 60);
+    cursor = parseDate(col.dataset.date);
+    return openForm(null, { date: col.dataset.date, start: fromMin(m), end: fromMin(Math.min(m + 60, 23 * 60 + 59)),
+      ...(col.dataset.person ? { person: col.dataset.person } : {}) });
+  }
   const cell = e.target.closest('.cell');
   if (cell) { cursor = parseDate(cell.dataset.date); view = 'day'; render(); }
 });
