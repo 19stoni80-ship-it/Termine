@@ -135,7 +135,7 @@ function refreshSelects() {
 function eventHtml(ev) {
   const t = typeById(ev.type);
   const title = eventTitle(ev);
-  const meta = [staff(ev).join(', '), eventPlace(ev)].filter(Boolean).join(' · ');
+  const meta = [staff(ev).join(', '), eventPlace(ev), ev.photos ? `📷 ${ev.photos}` : ''].filter(Boolean).join(' · ');
   return `<button class="event" style="--c:${t.color}" data-id="${esc(ev.id)}">
     <span class="time">${esc(ev.start)}–${esc(ev.end)}</span>
     <span class="info"><span class="badge" style="--c:${t.color}">${esc(t.name)}</span>
@@ -236,6 +236,8 @@ function openForm(ev, preset = {}) {
   form.querySelectorAll('.invalid').forEach(el => el.classList.remove('invalid'));
   $('#formError').hidden = true;
   $('#btnDelete').hidden = !ev;
+  formEventId = ev?.id || newId(); formIsNew = !ev;
+  freeUrls(); renderFormPhotos();
   $('#dlgEvent').showModal();
 }
 function validate() {
@@ -258,7 +260,7 @@ function validate() {
   $('#formError').hidden = !errors.length;
   return !errors.length;
 }
-form.addEventListener('submit', e => {
+form.addEventListener('submit', async e => {
   e.preventDefault();
   if (!validate()) return;
   const t = typeById(form.type.value);
@@ -272,26 +274,96 @@ form.addEventListener('submit', e => {
     const i = events.findIndex(x => x.id === editingId);
     events[i] = { ...events[i], ...data, updated: Date.now() };
   } else {
-    events.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), ...data,
+    events.push({ id: formEventId, ...data,
       ...(linkFromVisit ? { fromVisit: linkFromVisit } : {}), created: Date.now() });
   }
+  if (!PHOTO_TYPES.includes(data.type)) await deletePhotosOf(formEventId);
+  const ev = events.find(x => x.id === formEventId);
+  ev.photos = await photoCount(formEventId);
+  formIsNew = false; // gespeichert: Fotos behalten
   saveEvents();
   $('#dlgEvent').close();
   cursor = parseDate(data.date);
   render();
 });
-form.type.addEventListener('change', updateExtraFields);
+form.type.addEventListener('change', () => { updateExtraFields(); renderFormPhotos(); });
+// Neuer Termin abgebrochen: dabei aufgenommene Fotos wieder entfernen
+$('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf(formEventId); formIsNew = false; } });
 form.addEventListener('input', e => e.target.classList.remove('invalid'));
 $('#btnCancel').onclick = () => $('#dlgEvent').close();
 $('#btnDelete').onclick = () => {
   if (!editingId || !confirm('Diesen Termin wirklich löschen?')) return;
   events = events.filter(x => x.id !== editingId);
+  deletePhotosOf(editingId);
   saveEvents(); $('#dlgEvent').close(); render();
 };
 
+
+/* ---------- Fotos (IndexedDB, nur auf diesem Gerät) ---------- */
+const PHOTO_TYPES = ['uebersiedlung', 'raeumung', 'besichtigung'];
+const photoDb = new Promise((res, rej) => {
+  const r = indexedDB.open('termine-fotos', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' }).createIndex('eventId', 'eventId');
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+async function photoTx(mode, fn) {
+  const db = await photoDb;
+  return new Promise((res, rej) => {
+    const tx = db.transaction('photos', mode); const st = tx.objectStore('photos');
+    const out = fn(st); tx.oncomplete = () => res(out?.result ?? out); tx.onerror = () => rej(tx.error);
+  });
+}
+const photosOf = eventId => photoTx('readonly', st => st.index('eventId').getAll(eventId)).then(l => (l || []).sort((a, b) => a.created - b.created));
+const putPhoto = ph => photoTx('readwrite', st => { st.put(ph); });
+const deletePhoto = id => photoTx('readwrite', st => { st.delete(id); });
+async function deletePhotosOf(eventId) { for (const ph of await photosOf(eventId)) await deletePhoto(ph.id); }
+const newId = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
+// Foto verkleinern: lange Seite max. 1600 px, JPEG
+async function shrink(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.75));
+}
+const urls = [];
+const blobUrl = b => { const u = URL.createObjectURL(b); urls.push(u); return u; };
+const freeUrls = () => { while (urls.length) URL.revokeObjectURL(urls.pop()); };
+
+// Im Formular: Fotos werden sofort unter der (ggf. neuen) Termin-ID gespeichert
+let formEventId = null, formIsNew = false;
+async function renderFormPhotos() {
+  const box = $('#photoBox');
+  const show = PHOTO_TYPES.includes(form.type.value);
+  box.hidden = !show; if (!show) return;
+  const list = await photosOf(formEventId);
+  box.querySelector('.thumbs').innerHTML = list.map(ph =>
+    `<span class="thumb"><img src="${blobUrl(ph.blob)}" alt="Foto" data-photo="${ph.id}"><button type="button" class="thumb-del" data-del="${ph.id}" aria-label="Foto löschen">×</button></span>`).join('')
+    || '<span class="hint">Noch keine Fotos.</span>';
+}
+async function addPhotos(files) {
+  const box = $('#photoBox'); box.classList.add('busy');
+  try {
+    for (const f of files) await putPhoto({ id: newId(), eventId: formEventId, blob: await shrink(f), created: Date.now() });
+  } catch (err) { alert('Das Foto konnte nicht gespeichert werden.'); }
+  box.classList.remove('busy');
+  renderFormPhotos();
+}
+$('#photoCamera').onchange = e => { addPhotos([...e.target.files]); e.target.value = ''; };
+$('#photoGallery').onchange = e => { addPhotos([...e.target.files]); e.target.value = ''; };
+$('#photoBox').addEventListener('click', async e => {
+  const del = e.target.closest('[data-del]');
+  if (del) { if (confirm('Dieses Foto löschen?')) { await deletePhoto(del.dataset.del); renderFormPhotos(); } return; }
+  const img = e.target.closest('[data-photo]'); if (img) showPhoto(img.src);
+});
+function showPhoto(src) { $('#photoBig').src = src; $('#dlgPhoto').showModal(); }
+$('#dlgPhoto').onclick = () => $('#dlgPhoto').close();
+async function photoCount(eventId) { return (await photosOf(eventId)).length; }
+
 /* ---------- Details ---------- */
 let detailId = null;
-function openDetail(id) {
+async function openDetail(id) {
   const ev = events.find(x => x.id === id); if (!ev) return;
   detailId = id;
   const t = typeById(ev.type);
@@ -328,6 +400,16 @@ function openDetail(id) {
   $('#detailBody').innerHTML = `<div class="detail"><h3>${esc(eventTitle(ev))}</h3>
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${create}</div>`;
   $('#dlgDetail').showModal();
+  freeUrls();
+  // Fotos des Termins und ggf. der Besichtigung
+  const groups = [[ev.id, 'Fotos']];
+  if (ev.fromVisit) groups.push([ev.fromVisit, 'Fotos der Besichtigung']);
+  for (const [id, label] of groups) {
+    const list = await photosOf(id); if (!list.length) continue;
+    const anchor = $('#detailBody .followup');
+    (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
+      <div class="thumbs">${list.map(ph => `<span class="thumb"><img src="${blobUrl(ph.blob)}" alt="Foto" data-photo="${ph.id}"></span>`).join('')}</div></div>`);
+  }
 }
 $('#btnDetailClose').onclick = () => $('#dlgDetail').close();
 // Folgetermin aus Besichtigung: Kundendaten übernehmen
@@ -351,6 +433,8 @@ function followUpPreset(visit, type) {
   return p;
 }
 $('#detailBody').addEventListener('click', e => {
+  const img = e.target.closest('[data-photo]');
+  if (img) return showPhoto(img.src);
   const link = e.target.closest('.ev-link');
   if (link) { e.preventDefault(); return openDetail(link.dataset.id); }
   const btn = e.target.closest('[data-new]');
@@ -394,8 +478,12 @@ sForm.people.addEventListener('input', () => {
 });
 $('#btnSettingsCancel').onclick = () => $('#dlgSettings').close();
 
-$('#btnExport').onclick = () => {
-  const blob = new Blob([JSON.stringify({ version: 1, events, settings }, null, 2)], { type: 'application/json' });
+const toDataUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+$('#btnExport').onclick = async () => {
+  const all = await photoTx('readonly', st => st.getAll());
+  const photos = [];
+  for (const ph of all || []) photos.push({ id: ph.id, eventId: ph.eventId, created: ph.created, data: await toDataUrl(ph.blob) });
+  const blob = new Blob([JSON.stringify({ version: 2, events, settings, photos })], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `termine-sicherung-${todayIso()}.json`;
@@ -409,6 +497,10 @@ $('#fileImport').onchange = async e => {
     if (!Array.isArray(data.events)) throw new Error();
     if (!confirm(`${data.events.length} Termine wiederherstellen? Die Termine auf diesem Gerät werden dabei ersetzt.`)) return;
     events = data.events; saveEvents();
+    if (Array.isArray(data.photos)) {
+      await photoTx('readwrite', st => { st.clear(); });
+      for (const ph of data.photos) await putPhoto({ id: ph.id, eventId: ph.eventId, created: ph.created, blob: await (await fetch(ph.data)).blob() });
+    }
     if (data.settings) { settings = { ...settings, ...data.settings }; saveSettings(); }
     $('#dlgSettings').close(); refreshSelects(); render();
   } catch { alert('Diese Datei ist keine gültige Sicherung.'); }

@@ -13,6 +13,7 @@ Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem
   - alle anderen: Kunde, Adresse (Telefon freiwillig)
 - Tages-, Wochen- und Monatsansicht, Filter nach Person und Terminart
 - Aus einer Besichtigung direkt Angebot schreiben, Übersiedlung, Räumung oder HV aufstellen anlegen (Kundendaten werden übernommen, Termine sind verknüpft)
+- Fotos bei Besichtigung, Übersiedlung und Räumung (Kamera oder Galerie, verkleinert, auf dem Gerät gespeichert, in der Sicherung enthalten)
 - Jede Adresse öffnet Google Maps, Telefonnummer startet einen Anruf
 - Erinnerungen am Vortag und vor dem Termin (vorerst nur, solange die App geöffnet ist)
 - Sicherung als Datei und Wiederherstellen

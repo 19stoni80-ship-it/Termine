@@ -66,6 +66,14 @@
     </div>
     <div class="staff-field"><span class="staff-label">Mitarbeiter * <small>(mehrere möglich)</small></span><div id="staffBox"></div></div>
     <fieldset class="extra"></fieldset>
+    <fieldset id="photoBox" class="photos" hidden>
+      <legend>Fotos</legend>
+      <div class="thumbs"></div>
+      <div class="actions">
+        <label class="file-btn primary-btn">📷 Foto aufnehmen<input type="file" id="photoCamera" accept="image/*" capture="environment"></label>
+        <label class="file-btn">🖼️ Aus Galerie<input type="file" id="photoGallery" accept="image/*" multiple></label>
+      </div>
+    </fieldset>
     <label>Notiz<textarea name="note" rows="3"></textarea></label>
     <p id="formError" class="error" hidden></p>
     <div class="actions">
@@ -86,6 +94,9 @@
     <button type="button" id="btnDetailEdit" class="primary">Bearbeiten</button>
   </div>
 </dialog>
+
+<!-- Foto groß -->
+<dialog id="dlgPhoto" class="photo-dialog"><img id="photoBig" alt="Foto"></dialog>
 
 <!-- Einstellungen -->
 <dialog id="dlgSettings">
