@@ -14,6 +14,7 @@ Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem
 - Tages-, Wochen- und Monatsansicht, Filter nach Person und Terminart
 - Aus einer Besichtigung direkt Angebot schreiben, Übersiedlung, Räumung oder HV aufstellen anlegen (Kundendaten werden übernommen, Termine sind verknüpft)
 - Fotos bei Besichtigung, Übersiedlung und Räumung (Kamera oder Galerie, verkleinert, am Server gespeichert)
+- Termine auf weitere Tage kopieren (mehrtägige Arbeiten, Wochenende wahlweise auslassen)
 - PDF-Dateien bei allen Terminarten (z. B. Angebote, Aufträge; bis 20 MB je Datei, am Server gespeichert)
 - Jede Adresse öffnet Google Maps, Telefonnummer startet einen Anruf
 - Erinnerungen am Vortag und vor dem Termin (vorerst nur, solange die App geöffnet ist)

@@ -229,3 +229,8 @@ fieldset[hidden] { display: none; }
 .file-item .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-size { color: var(--muted); font-size: .85rem; white-space: nowrap; }
 .file-del { width: 28px; height: 28px; padding: 0; border-radius: 50%; background: var(--danger); color: #fff; border: 0; font-size: 15px; line-height: 1; flex: none; }
+
+/* ---------- Kopieren ---------- */
+label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; font-weight: normal; margin: 6px 0; }
+label.check input { width: auto; margin: 0; }
+.copy-preview { background: #f2f6fb; border-radius: 8px; padding: 10px 12px; font-weight: 600; line-height: 1.5; }

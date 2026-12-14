@@ -97,9 +97,32 @@
   <div id="detailBody"></div>
   <div class="actions">
     <span class="spacer"></span>
+    <button type="button" id="btnDetailCopy">📋 Kopieren</button>
     <button type="button" id="btnDetailClose">Schließen</button>
     <button type="button" id="btnDetailEdit" class="primary">Bearbeiten</button>
   </div>
+</dialog>
+
+<!-- Termin kopieren (z. B. Arbeiten über mehrere Tage) -->
+<dialog id="dlgCopy">
+  <form id="formCopy" method="dialog">
+    <h3>Termin kopieren</h3>
+    <p class="hint" id="copyWhat"></p>
+    <div class="row">
+      <label>Erster neuer Tag *<input type="date" name="from" required></label>
+      <label>Bis einschließlich *<input type="date" name="to" required></label>
+    </div>
+    <label class="check"><input type="checkbox" name="skipSat" checked> Samstage auslassen</label>
+    <label class="check"><input type="checkbox" name="skipSun" checked> Sonntage auslassen</label>
+    <p class="copy-preview" id="copyPreview"></p>
+    <p class="hint">Uhrzeit, Mitarbeiter und alle Angaben werden übernommen. Jeder Tag lässt sich danach einzeln ändern. Fotos und PDFs bleiben beim ersten Tag und sind bei allen Tagen sichtbar.</p>
+    <p id="copyError" class="error" hidden></p>
+    <div class="actions">
+      <span class="spacer"></span>
+      <button type="button" id="btnCopyCancel">Abbrechen</button>
+      <button type="submit" class="primary" id="btnCopyGo">Kopieren</button>
+    </div>
+  </form>
 </dialog>
 
 <!-- Foto groß -->

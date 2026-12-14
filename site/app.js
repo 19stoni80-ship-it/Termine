@@ -322,7 +322,9 @@ $('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf
 form.addEventListener('input', e => e.target.classList.remove('invalid'));
 $('#btnCancel').onclick = () => $('#dlgEvent').close();
 $('#btnDelete').onclick = async () => {
-  if (!editingId || !confirm('Diesen Termin wirklich löschen?')) return;
+  const others = events.filter(x => x.series === editingId && x.id !== editingId).length;
+  const ask = others ? `Diesen Tag wirklich löschen? Die Fotos und PDFs liegen bei diesem ersten Tag und verschwinden dann auch bei den ${others} anderen Tagen.` : 'Diesen Termin wirklich löschen?';
+  if (!editingId || !confirm(ask)) return;
   try { await api('DELETE', '/api/events/' + encodeURIComponent(editingId)); }
   catch (err) { $('#formError').textContent = 'Löschen hat nicht geklappt: ' + err.message; $('#formError').hidden = false; return; }
   events = events.filter(x => x.id !== editingId);
@@ -455,6 +457,11 @@ async function openDetail(id) {
   if (visit) rows.push(['Aus Besichtigung', linkTo(visit)]);
   const followUps = events.filter(x => x.fromVisit === ev.id).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
   if (followUps.length) rows.push(['Folgetermine', followUps.map(linkTo).join('<br>')]);
+  const days = seriesOf(ev);
+  if (days.length > 1) {
+    const dayLink = x => x.id === ev.id ? `<b>${esc(fmtDay(x))}</b>` : `<a href="#" class="ev-link" data-id="${esc(x.id)}">${esc(fmtDay(x))}</a>`;
+    rows.push(['Mehrtägig', `Tag ${days.findIndex(x => x.id === ev.id) + 1} von ${days.length}:<br>${days.map(dayLink).join(', ')}`]);
+  }
   const create = ev.type === 'besichtigung' ? `<div class="followup">
       <div class="followup-title">Aus dieser Besichtigung anlegen:</div>
       ${FOLLOW_UP_TYPES.map(id => { const t2 = typeById(id); return `<button type="button" class="followup-btn" data-new="${id}" style="--c:${t2.color}">+ ${esc(t2.name)}</button>`; }).join('')}
@@ -464,6 +471,7 @@ async function openDetail(id) {
   $('#dlgDetail').showModal();
   // PDF-Dateien des Termins und ggf. der Besichtigung
   const fileGroups = [[ev.id, 'PDF-Dateien']];
+  if (ev.series && ev.series !== ev.id) fileGroups.push([ev.series, 'PDF-Dateien vom ersten Tag']);
   if (ev.fromVisit) fileGroups.push([ev.fromVisit, 'PDF-Dateien der Besichtigung']);
   for (const [id, label] of fileGroups) {
     let list = [];
@@ -475,6 +483,7 @@ async function openDetail(id) {
   }
   // Fotos des Termins und ggf. der Besichtigung
   const groups = [[ev.id, 'Fotos']];
+  if (ev.series && ev.series !== ev.id) groups.push([ev.series, 'Fotos vom ersten Tag']);
   if (ev.fromVisit) groups.push([ev.fromVisit, 'Fotos der Besichtigung']);
   for (const [id, label] of groups) {
     let list = [];
@@ -519,6 +528,82 @@ $('#detailBody').addEventListener('click', e => {
     $('#formTitle').textContent = `${typeById(btn.dataset.new).name} aus Besichtigung anlegen`;
   }
 });
+/* ---------- Kopieren auf weitere Tage ---------- */
+const fmtDay = x => { const d = parseDate(x.date); return ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d.getDay()] + ' ' + String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.'; };
+// Alle Tage einer mehrtägigen Arbeit (Original + Kopien), nach Datum
+function seriesOf(ev) {
+  const root = ev.series || ev.id;
+  return events.filter(x => x.id === root || x.series === root).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+}
+const copyForm = $('#formCopy');
+function copyDates() {
+  const from = copyForm.from.value, to = copyForm.to.value;
+  if (!from || !to || to < from) return [];
+  const out = [];
+  for (let d = parseDate(from); isoDate(d) <= to && out.length < 60; d = addDays(d, 1)) {
+    if ((copyForm.skipSat.checked && d.getDay() === 6) || (copyForm.skipSun.checked && d.getDay() === 0)) continue;
+    out.push(isoDate(d));
+  }
+  return out;
+}
+function updateCopyPreview() {
+  const list = copyDates();
+  $('#copyPreview').textContent = list.length
+    ? `${list.length} ${list.length === 1 ? 'neuer Termin' : 'neue Termine'}: ` + list.map(d => fmtDay({ date: d })).join(', ')
+    : 'Keine Tage ausgewählt.';
+  $('#btnCopyGo').disabled = !list.length;
+}
+$('#btnDetailCopy').onclick = () => {
+  const ev = events.find(x => x.id === detailId); if (!ev) return;
+  const last = seriesOf(ev).at(-1) || ev;
+  let d = addDays(parseDate(last.date), 1);
+  while (d.getDay() === 0 || d.getDay() === 6) d = addDays(d, 1);
+  copyForm.reset();
+  copyForm.from.value = copyForm.to.value = isoDate(d);
+  $('#copyWhat').textContent = `${typeById(ev.type).name}: ${eventTitle(ev)}, ${ev.start}–${ev.end} Uhr`;
+  $('#copyError').hidden = true;
+  updateCopyPreview();
+  $('#dlgDetail').close();
+  $('#dlgCopy').showModal();
+};
+copyForm.addEventListener('input', () => {
+  if (copyForm.to.value < copyForm.from.value) copyForm.to.value = copyForm.from.value;
+  updateCopyPreview();
+});
+$('#btnCopyCancel').onclick = () => { $('#dlgCopy').close(); if (detailId) openDetail(detailId); };
+copyForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  const src = events.find(x => x.id === detailId); const list = copyDates();
+  if (!src || !list.length) return;
+  const root = src.series || src.id;
+  const btn = $('#btnCopyGo'); btn.disabled = true;
+  try {
+    // Original als ersten Tag kennzeichnen
+    if (!src.series) {
+      const orig = events.find(x => x.id === root);
+      if (orig && !orig.series) {
+        const saved = (await api('PUT', '/api/events/' + encodeURIComponent(root), { ...orig, series: root })).event;
+        events[events.findIndex(x => x.id === root)] = saved;
+      }
+    }
+    const skip = ['id', 'created', 'createdBy', 'updated', 'updatedBy', 'photos', 'files'];
+    const base = Object.fromEntries(Object.entries(src).filter(([k]) => !skip.includes(k)));
+    for (const date of list) {
+      const id = newId();
+      const saved = (await api('PUT', '/api/events/' + encodeURIComponent(id), { ...base, date, series: root })).event;
+      events.push(saved);
+    }
+  } catch (err) {
+    $('#copyError').textContent = 'Kopieren hat nicht ganz geklappt: ' + err.message; $('#copyError').hidden = false;
+    btn.disabled = false; cacheData(); render(); return;
+  }
+  btn.disabled = false;
+  cacheData();
+  $('#dlgCopy').close();
+  render();
+  openDetail(detailId);
+});
+
 $('#btnDetailEdit').onclick = () => { $('#dlgDetail').close(); openForm(events.find(x => x.id === detailId)); };
 
 /* ---------- Einstellungen ---------- */
