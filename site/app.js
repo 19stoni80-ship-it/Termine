@@ -950,3 +950,23 @@ checkReminders();
 setInterval(checkReminders, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && me) loadAll().catch(() => render()); });
 start();
+
+/* ---------- Passwort anzeigen / verbergen ---------- */
+document.querySelectorAll('input[type=password]').forEach(inp => {
+  const wrap = document.createElement('span'); wrap.className = 'pw-wrap';
+  inp.replaceWith(wrap); wrap.append(inp);
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'pw-toggle'; btn.textContent = '👁';
+  btn.title = 'Passwort anzeigen'; btn.setAttribute('aria-label', 'Passwort anzeigen');
+  btn.onclick = () => {
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    btn.textContent = show ? '🙈' : '👁';
+    btn.title = show ? 'Passwort verbergen' : 'Passwort anzeigen';
+    btn.setAttribute('aria-label', btn.title);
+    inp.focus();
+  };
+  wrap.append(btn);
+  // nach dem Absenden wieder verbergen
+  inp.form?.addEventListener('submit', () => { inp.type = 'password'; btn.textContent = '👁'; btn.title = 'Passwort anzeigen'; btn.setAttribute('aria-label', btn.title); });
+});
