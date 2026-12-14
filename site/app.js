@@ -194,6 +194,7 @@ function move(dir) {
 /* ---------- Termin-Formular ---------- */
 const form = $('#formEvent');
 let editingId = null;
+let linkFromVisit = null; // Besichtigung, aus der ein neuer Termin erstellt wird
 
 function updateExtraFields() {
   const t = typeById(form.type.value);
@@ -219,6 +220,8 @@ const checkedStaff = () => [...document.querySelectorAll('#staffBox input:checke
 $('#staffBox').addEventListener('change', () => $('#staffBox').classList.remove('invalid'));
 function openForm(ev, preset = {}) {
   editingId = ev?.id || null;
+  linkFromVisit = preset.fromVisit || null;
+  $('#formTitle').dataset.sub = '';
   refreshSelects();
   $('#formTitle').textContent = ev ? 'Termin bearbeiten' : 'Neuer Termin';
   form.reset();
@@ -268,7 +271,8 @@ form.addEventListener('submit', e => {
     const i = events.findIndex(x => x.id === editingId);
     events[i] = { ...events[i], ...data, updated: Date.now() };
   } else {
-    events.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), ...data, created: Date.now() });
+    events.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), ...data,
+      ...(linkFromVisit ? { fromVisit: linkFromVisit } : {}), created: Date.now() });
   }
   saveEvents();
   $('#dlgEvent').close();
@@ -310,11 +314,40 @@ function openDetail(id) {
   }
   if (ev.fromAddress && ev.toAddress) rows.push(['Route', `<a href="${routeUrl(ev.fromAddress, ev.toAddress)}" target="_blank" rel="noopener">Strecke in Google Maps</a>`]);
   if (ev.note) rows.push(['Notiz', esc(ev.note).replace(/\n/g, '<br>')]);
+  // Verknüpfungen Besichtigung <-> Folgetermine
+  const linkTo = x => `<a href="#" class="ev-link" data-id="${esc(x.id)}">${esc(typeById(x.type).name)} am ${esc(parseDate(x.date).toLocaleDateString('de-AT'))} (${esc(x.start)})</a>`;
+  const visit = ev.fromVisit && events.find(x => x.id === ev.fromVisit);
+  if (visit) rows.push(['Aus Besichtigung', linkTo(visit)]);
+  const followUps = events.filter(x => x.fromVisit === ev.id).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+  if (followUps.length) rows.push(['Folgetermine', followUps.map(linkTo).join('<br>')]);
+  const create = ev.type === 'besichtigung' ? `<div class="followup">
+      <div class="followup-title">Aus dieser Besichtigung anlegen:</div>
+      ${FOLLOW_UP_TYPES.map(id => { const t2 = typeById(id); return `<button type="button" class="followup-btn" data-new="${id}" style="--c:${t2.color}">+ ${esc(t2.name)}</button>`; }).join('')}
+    </div>` : '';
   $('#detailBody').innerHTML = `<div class="detail"><h3>${esc(eventTitle(ev))}</h3>
-    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>`;
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${create}</div>`;
   $('#dlgDetail').showModal();
 }
 $('#btnDetailClose').onclick = () => $('#dlgDetail').close();
+// Folgetermin aus Besichtigung: Kundendaten übernehmen
+const FOLLOW_UP_TYPES = ['uebersiedlung', 'raeumung', 'hv'];
+function followUpPreset(visit, type) {
+  const p = { type, customer: visit.customer, phone: visit.phone, people: staff(visit), fromVisit: visit.id,
+    note: `Aus Besichtigung vom ${parseDate(visit.date).toLocaleDateString('de-AT')}` + (visit.note ? `\n${visit.note}` : '') };
+  if (type === 'uebersiedlung') p.fromAddress = visit.address; else p.address = visit.address;
+  return p;
+}
+$('#detailBody').addEventListener('click', e => {
+  const link = e.target.closest('.ev-link');
+  if (link) { e.preventDefault(); return openDetail(link.dataset.id); }
+  const btn = e.target.closest('[data-new]');
+  if (btn) {
+    const visit = events.find(x => x.id === detailId);
+    $('#dlgDetail').close();
+    openForm(null, followUpPreset(visit, btn.dataset.new));
+    $('#formTitle').textContent = `${typeById(btn.dataset.new).name} aus Besichtigung anlegen`;
+  }
+});
 $('#btnDetailEdit').onclick = () => { $('#dlgDetail').close(); openForm(events.find(x => x.id === detailId)); };
 
 /* ---------- Einstellungen ---------- */

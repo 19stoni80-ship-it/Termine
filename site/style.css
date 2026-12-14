@@ -182,3 +182,9 @@ fieldset[hidden] { display: none; }
 .staff-chip input:checked + span { background: var(--primary); border-color: var(--primary); color: #fff; }
 .staff-chip input:checked + span::before { content: '✓ '; }
 .staff-chip input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* ---------- Folgetermine aus Besichtigung ---------- */
+.followup { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; }
+.followup-title { flex: 1 1 100%; font-size: .85rem; color: var(--muted); }
+.followup-btn { border-color: var(--c); color: var(--c); font-weight: 600; background: color-mix(in srgb, var(--c) 8%, white); }
+.followup-btn:hover { background: var(--c); color: #fff; }
