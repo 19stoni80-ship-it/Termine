@@ -221,3 +221,11 @@ fieldset[hidden] { display: none; }
 .new-user h4 { margin: 0 0 8px; }
 #meInfo { margin: 0 0 6px; }
 .user-row .avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: .8rem; font-weight: 700; flex: none; }
+
+/* ---------- PDF-Dateien ---------- */
+.file-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.file-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.file-item a { flex: 1; min-width: 0; display: flex; gap: 6px; text-decoration: none; color: inherit; font-weight: 600; }
+.file-item .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-size { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.file-del { width: 28px; height: 28px; padding: 0; border-radius: 50%; background: var(--danger); color: #fff; border: 0; font-size: 15px; line-height: 1; flex: none; }

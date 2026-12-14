@@ -1,5 +1,5 @@
-// Termine – kleiner Datenserver: Anmeldung, Mitarbeiter, Termine, Fotos.
-// Keine Abhängigkeiten, nur Node.js. Daten liegen in DATA_DIR (db.json + photos/).
+// Termine – kleiner Datenserver: Anmeldung, Mitarbeiter, Termine, Fotos, PDFs.
+// Keine Abhängigkeiten, nur Node.js. Daten liegen in DATA_DIR (db.json + photos/ + files/).
 'use strict';
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -10,11 +10,13 @@ const PORT = Number(process.env.PORT || 3000);
 const DATA = process.env.DATA_DIR || '/data';
 const DB_FILE = path.join(DATA, 'db.json');
 const PHOTO_DIR = path.join(DATA, 'photos');
+const FILE_DIR = path.join(DATA, 'files');
 const SESSION_DAYS = 60;
 fs.mkdirSync(PHOTO_DIR, { recursive: true });
+fs.mkdirSync(FILE_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -113,6 +115,7 @@ function cleanEvent(id, ev, user, old) {
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(out.date || '') || !/^\d{2}:\d{2}$/.test(out.start || '') || !/^\d{2}:\d{2}$/.test(out.end || '')) fail(400, 'Datum oder Zeit fehlt');
   out.id = id;
+  out.files = filesOf(id).length;
   out.created = old?.created || out.created || now();
   out.createdBy = old?.createdBy || user.name;
   out.updated = now();
@@ -239,6 +242,7 @@ async function handle(req, res) {
     if (m === 'DELETE') {
       delete db.events[id];
       for (const ph of Object.values(db.photos)) if (ph.eventId === id) removePhoto(ph.id);
+      for (const f of Object.values(db.files)) if (f.eventId === id) removeFile(f.id);
       save();
       return send(res, 200, {});
     }
@@ -279,7 +283,43 @@ async function handle(req, res) {
       save(); return send(res, 200, {});
     }
   }
+
+  /* PDF-Dateien */
+  if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/files$/))) {
+    const eventId = r[1];
+    if (m === 'GET') return send(res, 200, { files: filesOf(eventId) });
+    if (m === 'POST') {
+      let name = '';
+      try { name = decodeURIComponent(req.headers['x-filename'] || ''); } catch {}
+      name = name.replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '').trim().slice(0, 120) || 'Dokument.pdf';
+      if (!/\.pdf$/i.test(name)) name += '.pdf';
+      const buf = await readBody(req, 20 * 1024 * 1024);
+      if (buf.length < 5 || buf.subarray(0, 5).toString('latin1') !== '%PDF-') fail(400, 'Nur PDF-Dateien');
+      const id = newId();
+      fs.writeFileSync(path.join(FILE_DIR, id + '.pdf'), buf);
+      db.files[id] = { id, eventId, name, created: now(), by: me.name, size: buf.length };
+      countFiles(eventId); save();
+      return send(res, 200, { file: db.files[id] });
+    }
+  }
+  if ((r = p.match(/^\/api\/files\/([\w-]+)$/))) {
+    const f = db.files[r[1]]; if (!f) fail(404, 'Datei nicht gefunden');
+    if (m === 'GET') {
+      const ascii = f.name.replace(/[^\x20-\x7e]/g, '_').replace(/[";\\]/g, '_');
+      const disp = (url.searchParams.get('download') ? 'attachment' : 'inline') + `; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(f.name)}`;
+      return send(res, 200, fs.readFileSync(path.join(FILE_DIR, f.id + '.pdf')), {
+        'Content-Type': 'application/pdf', 'Content-Disposition': disp, 'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, max-age=31536000, immutable' });
+    }
+    if (m === 'DELETE') { removeFile(f.id); countFiles(f.eventId); save(); return send(res, 200, {}); }
+  }
   return send(res, 404, { error: 'nicht gefunden' });
+}
+function filesOf(eventId) { return Object.values(db.files).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created); }
+function countFiles(eventId) { if (db.events[eventId]) db.events[eventId].files = filesOf(eventId).length; }
+function removeFile(id) {
+  delete db.files[id];
+  fs.rmSync(path.join(FILE_DIR, id + '.pdf'), { force: true });
 }
 function removePhoto(id) {
   delete db.photos[id];

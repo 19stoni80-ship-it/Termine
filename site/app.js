@@ -93,13 +93,14 @@ const saveSettings = () => { const { people, me, ...prefs } = settings; store.se
 /* ---------- Server-Zugriff ---------- */
 let me = null;      // angemeldeter Mitarbeiter
 let users = [];     // alle Mitarbeiter
-async function api(method, url, body, raw) {
-  const headers = { 'X-Termine': '1' };
-  if (body !== undefined) headers['Content-Type'] = raw ? 'image/jpeg' : 'application/json';
+async function api(method, url, body, raw, extra = {}) {
+  const headers = { 'X-Termine': '1', ...extra };
+  if (body !== undefined) headers['Content-Type'] = raw ? (body.type === 'application/pdf' ? 'application/pdf' : 'image/jpeg') : 'application/json';
   let r;
   try { r = await fetch(url, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : raw ? body : JSON.stringify(body) }); }
   catch { throw new Error('Keine Verbindung zum Server'); }
   const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
+  if (r.status === 413) throw new Error('Die Datei ist zu groß');
   if (r.status === 401 && me && !url.endsWith('/login')) { me = null; showLogin('login', 'Bitte neu anmelden.'); }
   if (!r.ok) throw Object.assign(new Error(data?.error || `Fehler ${r.status}`), { status: r.status });
   return data;
@@ -161,7 +162,7 @@ function refreshSelects() {
 function eventHtml(ev) {
   const t = typeById(ev.type);
   const title = eventTitle(ev);
-  const meta = [staff(ev).join(', '), eventPlace(ev), ev.photos ? `📷 ${ev.photos}` : ''].filter(Boolean).join(' · ');
+  const meta = [staff(ev).join(', '), eventPlace(ev), ev.photos ? `📷 ${ev.photos}` : '', ev.files ? `📄 ${ev.files}` : ''].filter(Boolean).join(' · ');
   return `<button class="event" style="--c:${t.color}" data-id="${esc(ev.id)}">
     <span class="time">${esc(ev.start)}–${esc(ev.end)}</span>
     <span class="info"><span class="badge" style="--c:${t.color}">${esc(t.name)}</span>
@@ -263,7 +264,7 @@ function openForm(ev, preset = {}) {
   $('#formError').hidden = true;
   $('#btnDelete').hidden = !ev;
   formEventId = ev?.id || newId(); formIsNew = !ev;
-  renderFormPhotos();
+  renderFormPhotos(); renderFormFiles();
   $('#dlgEvent').showModal();
 }
 function validate() {
@@ -317,7 +318,7 @@ form.addEventListener('submit', async e => {
 });
 form.type.addEventListener('change', () => { updateExtraFields(); renderFormPhotos(); });
 // Neuer Termin abgebrochen: dabei aufgenommene Fotos wieder entfernen
-$('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf(formEventId).catch(() => {}); formIsNew = false; } });
+$('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf(formEventId).catch(() => {}); deleteFilesOf(formEventId).catch(() => {}); formIsNew = false; } });
 form.addEventListener('input', e => e.target.classList.remove('invalid'));
 $('#btnCancel').onclick = () => $('#dlgEvent').close();
 $('#btnDelete').onclick = async () => {
@@ -390,6 +391,37 @@ function showPhoto(src) { $('#photoBig').src = src; $('#dlgPhoto').showModal(); 
 $('#dlgPhoto').onclick = () => $('#dlgPhoto').close();
 async function photoCount(eventId) { return (await photosOf(eventId)).length; }
 
+/* ---------- PDF-Dateien (am Server, bei allen Terminarten) ---------- */
+const fileUrl = (id, download) => '/api/files/' + encodeURIComponent(id) + (download ? '?download=1' : '');
+const filesOf = async eventId => (await api('GET', `/api/events/${encodeURIComponent(eventId)}/files`)).files;
+const putFile = (eventId, file) => api('POST', `/api/events/${encodeURIComponent(eventId)}/files`, file, true, { 'X-Filename': encodeURIComponent(file.name) });
+const deleteFile = id => api('DELETE', fileUrl(id));
+async function deleteFilesOf(eventId) { for (const f of await filesOf(eventId)) await deleteFile(f.id); }
+const fmtSize = n => n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB';
+const fileItem = (f, del) => `<li class="file-item"><a href="${fileUrl(f.id)}" target="_blank" rel="noopener">📄 <span class="file-name">${esc(f.name)}</span></a>
+  <span class="file-size">${fmtSize(f.size)}</span>${del ? `<button type="button" class="file-del" data-delfile="${esc(f.id)}" aria-label="Datei löschen">×</button>` : ''}</li>`;
+async function renderFormFiles() {
+  let list = [];
+  try { list = await filesOf(formEventId); } catch {}
+  $('#fileBox .file-list').innerHTML = list.map(f => fileItem(f, true)).join('') || '<li class="hint">Noch keine PDF-Dateien.</li>';
+}
+async function addFiles(files) {
+  const box = $('#fileBox'); box.classList.add('busy');
+  for (const f of files) {
+    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) { alert(`„${f.name}“ ist keine PDF-Datei.`); continue; }
+    if (f.size > 20 * 1024 * 1024) { alert(`„${f.name}“ ist zu groß (höchstens 20 MB).`); continue; }
+    try { await putFile(formEventId, new File([f], f.name, { type: 'application/pdf' })); }
+    catch (err) { alert(`„${f.name}“ konnte nicht gespeichert werden: ${err.message}`); }
+  }
+  box.classList.remove('busy');
+  renderFormFiles();
+}
+$('#fileInput').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+$('#fileBox').addEventListener('click', async e => {
+  const del = e.target.closest('[data-delfile]');
+  if (del && confirm('Diese PDF-Datei löschen?')) { await deleteFile(del.dataset.delfile); renderFormFiles(); }
+});
+
 /* ---------- Details ---------- */
 let detailId = null;
 async function openDetail(id) {
@@ -430,6 +462,17 @@ async function openDetail(id) {
   $('#detailBody').innerHTML = `<div class="detail"><h3>${esc(eventTitle(ev))}</h3>
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${create}</div>`;
   $('#dlgDetail').showModal();
+  // PDF-Dateien des Termins und ggf. der Besichtigung
+  const fileGroups = [[ev.id, 'PDF-Dateien']];
+  if (ev.fromVisit) fileGroups.push([ev.fromVisit, 'PDF-Dateien der Besichtigung']);
+  for (const [id, label] of fileGroups) {
+    let list = [];
+    try { list = await filesOf(id); } catch {}
+    if (!list.length || detailId !== ev.id) continue;
+    const anchor = $('#detailBody .followup');
+    (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
+      <ul class="file-list">${list.map(f => fileItem(f, false)).join('')}</ul></div>`);
+  }
   // Fotos des Termins und ggf. der Besichtigung
   const groups = [[ev.id, 'Fotos']];
   if (ev.fromVisit) groups.push([ev.fromVisit, 'Fotos der Besichtigung']);

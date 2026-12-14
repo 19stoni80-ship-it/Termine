@@ -13,7 +13,8 @@ Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem
   - alle anderen: Kunde, Adresse (Telefon freiwillig)
 - Tages-, Wochen- und Monatsansicht, Filter nach Person und Terminart
 - Aus einer Besichtigung direkt Angebot schreiben, Übersiedlung, Räumung oder HV aufstellen anlegen (Kundendaten werden übernommen, Termine sind verknüpft)
-- Fotos bei Besichtigung, Übersiedlung und Räumung (Kamera oder Galerie, verkleinert, auf dem Gerät gespeichert, in der Sicherung enthalten)
+- Fotos bei Besichtigung, Übersiedlung und Räumung (Kamera oder Galerie, verkleinert, am Server gespeichert)
+- PDF-Dateien bei allen Terminarten (z. B. Angebote, Aufträge; bis 20 MB je Datei, am Server gespeichert)
 - Jede Adresse öffnet Google Maps, Telefonnummer startet einen Anruf
 - Erinnerungen am Vortag und vor dem Termin (vorerst nur, solange die App geöffnet ist)
 - Sicherung als Datei und Wiederherstellen
@@ -36,7 +37,7 @@ Die App läuft als kleiner Caddy-Container `termine` auf dem Testserver (gleiche
 | Pfad | Zweck |
 |---|---|
 | `site/` | Die komplette App |
-| `server/` | Datenserver (Node.js, ohne Zusatzpakete): Anmeldung, Mitarbeiter, Termine, Fotos |
+| `server/` | Datenserver (Node.js, ohne Zusatzpakete): Anmeldung, Mitarbeiter, Termine, Fotos, PDF-Dateien |
 | `Dockerfile`, `compose.yml` | Container `termine` (App, leitet `/api` weiter) und `termine-api` (Daten) im Docker-Netz `web`, ohne Port nach außen |
 | `deploy.ps1` | Erster bzw. manueller Deploy vom eigenen Rechner (nutzt den SSH-Eintrag `tonisteiner`) |
 | `deploy/caddy-add.sh` | Trägt die Domain einmalig in die Caddy-Konfiguration ein |
