@@ -4,7 +4,7 @@ Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem
 
 ## Funktionen
 - Terminarten: Übersiedlung, Transport, HV aufstellen, Punschlieferungen, Räumungen, Besichtigung, Dove Tour, Wahlplakatständer, Lager (jede mit eigener Farbe)
-- Pflichtfelder für alle: Terminart, Datum, Beginn, Ende, zuständige Person
+- Pflichtfelder für alle: Terminart, Datum, Beginn, Ende, mindestens ein Mitarbeiter (mehrere möglich)
   - Übersiedlung: Kunde, Adresse von, Adresse nach, Telefonnummer, dazu Strecke in Google Maps
   - Räumungen, Besichtigung: Kunde, Adresse, Telefonnummer
   - Übersiedlung (je für von und nach) und Räumungen: Stockwerk und Lift (Pflicht), Trageweg, Halteverbotszone, Bemerkung zum Zugang (freiwillig); ⚠️ ohne Lift ab dem 2. Stock

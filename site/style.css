@@ -170,3 +170,15 @@ fieldset[hidden] { display: none; }
 .extra-head { flex: 1 1 100%; margin: 6px 0 8px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; color: var(--primary); }
 .extra-head:first-of-type { border-top: none; padding-top: 0; }
 .warn { color: #b3261e; font-weight: 600; }
+
+/* ---------- Mitarbeiter-Auswahl ---------- */
+.staff-field { margin-bottom: 10px; }
+.staff-label { display: block; font-size: .9rem; color: var(--muted); margin-bottom: 6px; }
+#staffBox { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border-radius: 8px; }
+#staffBox.invalid { outline: 2px solid var(--danger); background: #fdf1f0; }
+.staff-chip { margin: 0 !important; cursor: pointer; }
+.staff-chip input { position: absolute; opacity: 0; pointer-events: none; }
+.staff-chip span { display: inline-block; padding: 7px 14px; border: 1px solid var(--line); border-radius: 18px; background: #fff; color: var(--text); font-size: .95rem; }
+.staff-chip input:checked + span { background: var(--primary); border-color: var(--primary); color: #fff; }
+.staff-chip input:checked + span::before { content: '✓ '; }
+.staff-chip input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }

@@ -28,7 +28,7 @@
     <button id="btnNext" aria-label="Weiter">›</button>
   </div>
   <div class="filters">
-    <select id="filterPerson" aria-label="Filter Person"><option value="">Alle Personen</option></select>
+    <select id="filterPerson" aria-label="Filter Person"><option value="">Alle Mitarbeiter</option></select>
     <select id="filterType" aria-label="Filter Terminart"><option value="">Alle Terminarten</option></select>
   </div>
 </nav>
@@ -39,7 +39,7 @@
     <div id="mini"></div>
     <h4>Terminarten</h4>
     <div id="legend"></div>
-    <h4>Personen</h4>
+    <h4>Mitarbeiter</h4>
     <div id="peopleLegend"></div>
   </aside>
   <main>
@@ -64,9 +64,7 @@
       <label>Beginn *<input type="time" name="start" required></label>
       <label>Ende *<input type="time" name="end" required></label>
     </div>
-    <label>Zuständige Person *
-      <select name="person" required></select>
-    </label>
+    <div class="staff-field"><span class="staff-label">Mitarbeiter * <small>(mehrere möglich)</small></span><div id="staffBox"></div></div>
     <fieldset class="extra"></fieldset>
     <label>Notiz<textarea name="note" rows="3"></textarea></label>
     <p id="formError" class="error" hidden></p>
@@ -93,7 +91,7 @@
 <dialog id="dlgSettings">
   <form id="formSettings" method="dialog">
     <h3>Einstellungen</h3>
-    <label>Personen (eine pro Zeile)
+    <label>Mitarbeiter (einer pro Zeile)
       <textarea name="people" rows="6"></textarea>
     </label>
     <fieldset>

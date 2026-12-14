@@ -57,6 +57,8 @@ const typeById = id => TYPES.find(t => t.id === id) || OTHER;
 const ALL_FIELDS = Object.keys(FIELDS);
 const mapUrl = a => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
 const routeUrl = (a, b) => `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(a)}&destination=${encodeURIComponent(b)}`;
+// Mitarbeiter eines Termins (ältere Termine hatten nur eine Person)
+const staff = ev => Array.isArray(ev.people) && ev.people.length ? ev.people : (ev.person ? [ev.person] : []);
 function eventTitle(ev) {
   if (ev.customer) return ev.customer;
   if (ev.chain) return `${ev.chain} ${ev.city || ''}`.trim();
@@ -107,7 +109,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 
 function filtered() {
   const p = $('#filterPerson').value, t = $('#filterType').value;
-  return events.filter(e => (!p || e.person === p) && (!t || e.type === t));
+  return events.filter(e => (!p || staff(e).includes(p)) && (!t || e.type === t));
 }
 function eventsOn(iso, list) {
   return list.filter(e => e.date === iso).sort((a, b) => a.start.localeCompare(b.start));
@@ -123,17 +125,16 @@ function fillSelect(sel, items, placeholder) {
 function refreshSelects() {
   const people = settings.people.map(p => [p, p]);
   const types = TYPES.map(t => [t.id, t.name]);
-  fillSelect($('#filterPerson'), people, 'Alle Personen');
+  fillSelect($('#filterPerson'), people, 'Alle Mitarbeiter');
   fillSelect($('#filterType'), types, 'Alle Terminarten');
   fillSelect($('#formEvent').type, types);
-  fillSelect($('#formEvent').person, people, 'Bitte wählen …');
 }
 
 /* ---------- Darstellung ---------- */
 function eventHtml(ev) {
   const t = typeById(ev.type);
   const title = eventTitle(ev);
-  const meta = [ev.person, eventPlace(ev)].filter(Boolean).join(' · ');
+  const meta = [staff(ev).join(', '), eventPlace(ev)].filter(Boolean).join(' · ');
   return `<button class="event" style="--c:${t.color}" data-id="${esc(ev.id)}">
     <span class="time">${esc(ev.start)}–${esc(ev.end)}</span>
     <span class="info"><span class="badge" style="--c:${t.color}">${esc(t.name)}</span>
@@ -209,14 +210,22 @@ function updateExtraFields() {
   box.hidden = !t.fields.length;
   box.querySelectorAll('[name]').forEach(el => { if (values[el.name]) el.value = values[el.name]; });
 }
+function renderStaff(selected) {
+  const names = [...settings.people, ...selected.filter(n => !settings.people.includes(n))];
+  $('#staffBox').innerHTML = names.map(n => `<label class="staff-chip"><input type="checkbox" value="${esc(n)}" ${selected.includes(n) ? 'checked' : ''}><span>${esc(n)}</span></label>`).join('')
+    || '<span class="hint">Bitte zuerst unter ⚙︎ Einstellungen Mitarbeiter eintragen.</span>';
+}
+const checkedStaff = () => [...document.querySelectorAll('#staffBox input:checked')].map(i => i.value);
+$('#staffBox').addEventListener('change', () => $('#staffBox').classList.remove('invalid'));
 function openForm(ev, preset = {}) {
   editingId = ev?.id || null;
   refreshSelects();
   $('#formTitle').textContent = ev ? 'Termin bearbeiten' : 'Neuer Termin';
   form.reset();
   const base = ev || { type: TYPES[0].id, date: isoDate(cursor), start: '08:00', end: '09:00',
-    person: settings.me && settings.people.includes(settings.me) ? settings.me : '', ...preset };
-  for (const k of ['type', 'date', 'start', 'end', 'person', 'note']) form[k].value = base[k] || '';
+    people: settings.me && settings.people.includes(settings.me) ? [settings.me] : [], ...preset };
+  for (const k of ['type', 'date', 'start', 'end', 'note']) form[k].value = base[k] || '';
+  renderStaff(ev ? staff(ev) : base.people);
   form.querySelector('.extra').innerHTML = '';
   updateExtraFields();
   form.querySelectorAll('.extra [name]').forEach(el => el.value = base[el.name] || '');
@@ -227,12 +236,15 @@ function openForm(ev, preset = {}) {
 }
 function validate() {
   const t = typeById(form.type.value);
-  const required = ['type', 'date', 'start', 'end', 'person', ...t.fields.filter(([, r]) => r).map(([k]) => k)];
+  const required = ['type', 'date', 'start', 'end', ...t.fields.filter(([, r]) => r).map(([k]) => k)];
   const missing = [];
   form.querySelectorAll('.invalid').forEach(el => el.classList.remove('invalid'));
   for (const k of required) {
     if (!form[k].value.trim()) { form[k].classList.add('invalid'); missing.push(form[k].closest('label').firstChild.textContent.replace('*', '').trim()); }
   }
+  const box = $('#staffBox');
+  box.classList.remove('invalid');
+  if (!checkedStaff().length) { box.classList.add('invalid'); missing.splice(0, 0, 'Mitarbeiter'); }
   const errors = [];
   if (missing.length) errors.push('Bitte ausfüllen: ' + missing.join(', '));
   if (form.start.value && form.end.value && form.end.value <= form.start.value) {
@@ -247,7 +259,9 @@ form.addEventListener('submit', e => {
   if (!validate()) return;
   const t = typeById(form.type.value);
   const data = {};
-  for (const k of ['type', 'date', 'start', 'end', 'person', 'note']) data[k] = form[k].value.trim();
+  for (const k of ['type', 'date', 'start', 'end', 'note']) data[k] = form[k].value.trim();
+  data.people = checkedStaff();
+  data.person = data.people[0]; // für ältere Versionen
   const own = t.fields.map(([k]) => k);
   for (const k of ALL_FIELDS) data[k] = own.includes(k) ? form[k].value.trim() : '';
   if (editingId) {
@@ -280,7 +294,7 @@ function openDetail(id) {
     ['Terminart', `<span class="badge" style="--c:${t.color}">${esc(t.name)}</span>`],
     ['Datum', esc(fmtLong(parseDate(ev.date)))],
     ['Zeit', `${esc(ev.start)} – ${esc(ev.end)} Uhr`],
-    ['Zuständig', esc(ev.person)],
+    ['Mitarbeiter', esc(staff(ev).join(', '))],
   ];
   for (const [k] of t.fields) {
     const v = ev[k]; if (!v) continue;
@@ -374,7 +388,7 @@ function checkReminders() {
   const sent = store.get('sent', {});
   const now = new Date();
   for (const ev of events) {
-    if (settings.onlyMine && settings.me && ev.person !== settings.me) continue;
+    if (settings.onlyMine && settings.me && !staff(ev).includes(settings.me)) continue;
     const start = eventStart(ev);
     if (start < now) continue;
     const t = typeById(ev.type);
@@ -384,12 +398,12 @@ function checkReminders() {
       const [h, m] = settings.remindDayTime.split(':').map(Number);
       const at = addDays(parseDate(ev.date), -1); at.setHours(h, m, 0, 0);
       const key = `${ev.id}|day|${stamp}`;
-      if (now >= at && !sent[key]) { notify('Morgen: ' + what, `${ev.start} Uhr · ${ev.person}`, key); sent[key] = 1; }
+      if (now >= at && !sent[key]) { notify('Morgen: ' + what, `${ev.start} Uhr · ${staff(ev).join(', ')}`, key); sent[key] = 1; }
     }
     if (settings.remindBefore) {
       const at = new Date(start.getTime() - settings.remindMinutes * 60000);
       const key = `${ev.id}|before|${stamp}`;
-      if (now >= at && !sent[key]) { notify(`In ${Math.round((start - now) / 60000)} Min.: ${what}`, `${ev.start} Uhr · ${ev.person}${eventPlace(ev) ? ' · ' + eventPlace(ev) : ''}`, key); sent[key] = 1; }
+      if (now >= at && !sent[key]) { notify(`In ${Math.round((start - now) / 60000)} Min.: ${what}`, `${ev.start} Uhr · ${staff(ev).join(', ')}${eventPlace(ev) ? ' · ' + eventPlace(ev) : ''}`, key); sent[key] = 1; }
     }
   }
   store.set('sent', sent);
@@ -436,7 +450,7 @@ function timeGridHtml(columns, list) {
       return `<button class="tg-ev event-tile ${h < 60 ? 'short' : ''}" data-id="${esc(ev.id)}" style="--c:${t.color};top:${top}px;height:${h}px;left:calc(${lane * w}% + 2px);width:calc(${w}% - 4px)" title="${esc(t.name)} · ${esc(eventTitle(ev))}">
         <span class="tg-time">${esc(ev.start)}–${esc(ev.end)}</span>
         <span class="tg-title">${esc(eventTitle(ev))}</span>
-        <span class="tg-meta">${esc(t.name)}${c.showPerson ? ' · ' + esc(ev.person) : ''}</span>
+        <span class="tg-meta">${esc(t.name)}${c.showPerson ? ' · ' + esc(staff(ev).join(', ')) : staff(ev).length > 1 ? ' · mit ' + esc(staff(ev).filter(n => n !== c.person).join(', ')) : ''}</span>
         ${place ? `<span class="tg-meta">${esc(place)}</span>` : ''}
       </button>`;
     }).join('');
@@ -457,10 +471,10 @@ function renderDesktopGrid(list) {
     const p = $('#filterPerson').value;
     const people = p ? [p] : settings.people;
     const cols = people.map(person => ({ label: esc(person), date: iso, person, today: iso === todayIso(),
-      match: e => e.date === iso && e.person === person }));
-    const others = list.filter(e => e.date === iso && !people.includes(e.person));
+      match: e => e.date === iso && staff(e).includes(person) }));
+    const others = list.filter(e => e.date === iso && !staff(e).some(x => people.includes(x)));
     if (others.length) cols.push({ label: 'Andere', date: iso, today: iso === todayIso(), showPerson: true,
-      match: e => e.date === iso && !people.includes(e.person) });
+      match: e => e.date === iso && !staff(e).some(x => people.includes(x)) });
     return timeGridHtml(cols, list);
   }
   const s = startOfWeek(cursor);
@@ -528,7 +542,7 @@ $('#view').addEventListener('click', e => {
     const m = Math.min(Math.max(H_START * 60 + Math.floor(y / H_PX * 2) * 30, 0), 23 * 60);
     cursor = parseDate(col.dataset.date);
     return openForm(null, { date: col.dataset.date, start: fromMin(m), end: fromMin(Math.min(m + 60, 23 * 60 + 59)),
-      ...(col.dataset.person ? { person: col.dataset.person } : {}) });
+      ...(col.dataset.person ? { people: [col.dataset.person] } : {}) });
   }
   const cell = e.target.closest('.cell');
   if (cell) { cursor = parseDate(cell.dataset.date); view = 'day'; render(); }
