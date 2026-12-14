@@ -157,3 +157,8 @@ fieldset[hidden] { display: none; }
   .month .more { font-size: .75rem; margin-top: 3px; }
   dialog { width: 560px; }
 }
+
+/* ---------- Logo ---------- */
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-logo { height: 44px; width: auto; background: #fff; border-radius: 8px; padding: 2px 4px; display: block; }
+@media (min-width: 900px) { .brand-logo { height: 60px; } }
