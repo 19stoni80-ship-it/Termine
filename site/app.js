@@ -47,7 +47,7 @@ const TYPES = [
   { id: 'hv',            name: 'HV aufstellen',     color: '#6a3fb5', fields: CUSTOMER },
   { id: 'punsch',        name: 'Punschlieferungen', color: '#b3261e', fields: CUSTOMER },
   { id: 'raeumung',      name: 'Räumungen',         color: '#8a5a2b', fields: [['customer', true], ['address', true], ...ACCESS, ['phone', true]] },
-  { id: 'besichtigung',  name: 'Besichtigung',      color: '#1f7a4d', fields: CUSTOMER_PHONE },
+  { id: 'besichtigung',  name: 'Besichtigung',      color: '#1f7a4d', fields: [['customer', true], ['address', true], ...ACCESS.map(([k]) => [k, false]), ['phone', true]] },
   { id: 'dove',          name: 'Dove Tour',         color: '#c2185b', fields: [['chain', true], ['city', true], ['branch', true]] },
   { id: 'wahlplakat',    name: 'Wahlplakatständer', color: '#b4651a', fields: CUSTOMER },
   { id: 'angebot',       name: 'Angebot schreiben', color: '#827717', fields: [['customer', true], ['phone', false], ['address', false]] },
@@ -335,7 +335,14 @@ const FOLLOW_UP_TYPES = ['angebot', 'uebersiedlung', 'raeumung', 'hv'];
 function followUpPreset(visit, type) {
   const p = { type, customer: visit.customer, phone: visit.phone, people: staff(visit), fromVisit: visit.id,
     note: `Aus Besichtigung vom ${parseDate(visit.date).toLocaleDateString('de-AT')}` + (visit.note ? `\n${visit.note}` : '') };
-  if (type === 'uebersiedlung') p.fromAddress = visit.address; else p.address = visit.address;
+  const acc = ['floor', 'lift', 'carry', 'noParking', 'access'];
+  if (type === 'uebersiedlung') {
+    p.fromAddress = visit.address;
+    acc.forEach(k => p['from' + k[0].toUpperCase() + k.slice(1)] = visit[k]);
+  } else {
+    p.address = visit.address;
+    acc.forEach(k => p[k] = visit[k]);
+  }
   if (type === 'angebot') { // nächster Werktag, 30 Minuten
     let d = addDays(parseDate(visit.date), 1);
     while (d.getDay() === 0 || d.getDay() === 6) d = addDays(d, 1);
