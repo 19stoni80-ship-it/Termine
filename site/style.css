@@ -220,3 +220,4 @@ fieldset[hidden] { display: none; }
 .new-user { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .new-user h4 { margin: 0 0 8px; }
 #meInfo { margin: 0 0 6px; }
+.user-row .avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: .8rem; font-weight: 700; flex: none; }
