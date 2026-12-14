@@ -12,15 +12,41 @@ const FIELDS = {
   city:        { label: 'Stadt', type: 'text' },
   branch:      { label: 'Filiale (Adresse)', type: 'text', map: true },
 };
+// Zugang zu einer Adresse (Stockwerk, Lift, …) – für Räumung einmal, für Übersiedlung je für „von“ und „nach“
+const FLOORS = ['Keller', 'Erdgeschoss', 'Hochparterre', 'Mezzanin', ...Array.from({ length: 10 }, (_, i) => `${i + 1}. Stock`), 'Dachgeschoss'];
+const LIFTS = ['Ja', 'Nein', 'Ja, aber klein (keine Möbel)'];
+function accessFields(prefix, suffix) {
+  const k = n => prefix ? prefix + n[0].toUpperCase() + n.slice(1) : n;
+  FIELDS[k('floor')]     = { label: 'Stockwerk' + suffix, type: 'select', options: FLOORS, half: true };
+  FIELDS[k('lift')]      = { label: 'Lift' + suffix, type: 'select', options: LIFTS, half: true };
+  FIELDS[k('carry')]     = { label: 'Trageweg LKW → Haustür' + suffix, type: 'select', options: ['bis 10 m', '10 bis 30 m', 'über 30 m'], half: true };
+  FIELDS[k('noParking')] = { label: 'Halteverbotszone nötig' + suffix, type: 'select', options: ['Ja', 'Nein'], half: true };
+  FIELDS[k('access')]    = { label: 'Bemerkung zum Zugang' + suffix, type: 'text', placeholder: 'z. B. enges Stiegenhaus, Hof nur über Durchfahrt' };
+  return [[k('floor'), true], [k('lift'), true], [k('carry'), false], [k('noParking'), false], [k('access'), false]];
+}
+const ACCESS = accessFields('', '');
+const ACCESS_FROM = accessFields('from', ' (von)');
+const ACCESS_TO = accessFields('to', ' (nach)');
+FIELDS.fromAddress.heading = 'Auszug (von)';
+FIELDS.toAddress.heading = 'Einzug (nach)';
+const floorLevel = f => ({ Keller: -1, Erdgeschoss: 0, Hochparterre: 0, Mezzanin: 1, Dachgeschoss: 99 }[f] ?? (parseInt(f) || 0));
+// „3. Stock · kein Lift ⚠️“
+function accessShort(floor, lift) {
+  if (!floor && !lift) return '';
+  const noLift = lift === 'Nein' || (lift || '').startsWith('Ja, aber klein');
+  const liftTxt = lift === 'Ja' ? 'Lift' : lift === 'Nein' ? 'kein Lift' : lift ? 'kleiner Lift' : '';
+  const warn = noLift && floorLevel(floor) >= 2 ? ' ⚠️' : '';
+  return [floor, liftTxt].filter(Boolean).join(' · ') + warn;
+}
 // fields: [Feld, Pflicht?]
 const CUSTOMER = [['customer', true], ['address', true], ['phone', false]];
 const CUSTOMER_PHONE = [['customer', true], ['address', true], ['phone', true]];
 const TYPES = [
-  { id: 'uebersiedlung', name: 'Übersiedlung',      color: '#1f5fa8', fields: [['customer', true], ['fromAddress', true], ['toAddress', true], ['phone', true]] },
+  { id: 'uebersiedlung', name: 'Übersiedlung',      color: '#1f5fa8', fields: [['customer', true], ['fromAddress', true], ...ACCESS_FROM, ['toAddress', true], ...ACCESS_TO, ['phone', true]] },
   { id: 'transport',     name: 'Transport',         color: '#0e7c86', fields: CUSTOMER },
   { id: 'hv',            name: 'HV aufstellen',     color: '#6a3fb5', fields: CUSTOMER },
   { id: 'punsch',        name: 'Punschlieferungen', color: '#b3261e', fields: CUSTOMER },
-  { id: 'raeumung',      name: 'Räumungen',         color: '#8a5a2b', fields: CUSTOMER_PHONE },
+  { id: 'raeumung',      name: 'Räumungen',         color: '#8a5a2b', fields: [['customer', true], ['address', true], ...ACCESS, ['phone', true]] },
   { id: 'besichtigung',  name: 'Besichtigung',      color: '#1f7a4d', fields: CUSTOMER_PHONE },
   { id: 'dove',          name: 'Dove Tour',         color: '#c2185b', fields: [['chain', true], ['city', true], ['branch', true]] },
   { id: 'wahlplakat',    name: 'Wahlplakatständer', color: '#b4651a', fields: CUSTOMER },
@@ -37,8 +63,10 @@ function eventTitle(ev) {
   return ev.note?.split('\n')[0] || typeById(ev.type).name;
 }
 function eventPlace(ev) {
-  if (ev.fromAddress) return `${ev.fromAddress} → ${ev.toAddress}`;
-  return ev.address || ev.branch || '';
+  const withAccess = (a, f, l) => { const x = accessShort(f, l); return x ? `${a} (${x})` : a; };
+  if (ev.fromAddress) return `${withAccess(ev.fromAddress, ev.fromFloor, ev.fromLift)} → ${withAccess(ev.toAddress, ev.toFloor, ev.toLift)}`;
+  if (ev.address) return withAccess(ev.address, ev.floor, ev.lift);
+  return ev.branch || '';
 }
 
 /* ---------- Speicher (vorerst nur auf diesem Gerät) ---------- */
@@ -175,8 +203,8 @@ function updateExtraFields() {
     const f = FIELDS[k];
     const input = f.type === 'select'
       ? `<select name="${k}"><option value="">Bitte wählen …</option>${f.options.map(o => `<option>${esc(o)}</option>`).join('')}</select>`
-      : `<input type="${f.type}" name="${k}" autocomplete="off">`;
-    return `<label>${esc(f.label)}${req ? ' *' : ''}${input}</label>`;
+      : `<input type="${f.type}" name="${k}" autocomplete="off"${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ''}>`;
+    return `${f.heading ? `<h5 class="extra-head">${esc(f.heading)}</h5>` : ''}<label class="${f.half ? 'half' : ''}">${esc(f.label)}${req ? ' *' : ''}${input}</label>`;
   }).join('');
   box.hidden = !t.fields.length;
   box.querySelectorAll('[name]').forEach(el => { if (values[el.name]) el.value = values[el.name]; });
@@ -257,6 +285,11 @@ function openDetail(id) {
   for (const [k] of t.fields) {
     const v = ev[k]; if (!v) continue;
     const f = FIELDS[k];
+    if (k.endsWith('lift') || k.endsWith('Lift')) {
+      const floorKey = k.replace(/lift$/i, m => m[0] === 'L' ? 'Floor' : 'floor');
+      const warn = accessShort(ev[floorKey], v).endsWith('⚠️') ? ' <span class="warn">⚠️ ohne Lift ab 2. Stock</span>' : '';
+      rows.push([f.label, esc(v) + warn]); continue;
+    }
     if (k === 'phone') rows.push([f.label, `<a href="tel:${esc(v.replace(/[^\d+]/g, ''))}">${esc(v)}</a>`]);
     else if (f.map) rows.push([f.label, `<a href="${mapUrl(v)}" target="_blank" rel="noopener">${esc(v)}</a>`]);
     else rows.push([f.label, esc(v)]);

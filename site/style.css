@@ -162,3 +162,11 @@ fieldset[hidden] { display: none; }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand-logo { height: 44px; width: auto; background: #fff; border-radius: 8px; padding: 2px 4px; display: block; }
 @media (min-width: 900px) { .brand-logo { height: 60px; } }
+
+/* ---------- Zugang (Stockwerk, Lift) ---------- */
+.extra:not([hidden]) { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.extra label { flex: 1 1 100%; }
+.extra label.half { flex: 1 1 calc(50% - 12px); }
+.extra-head { flex: 1 1 100%; margin: 6px 0 8px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; color: var(--primary); }
+.extra-head:first-of-type { border-top: none; padding-top: 0; }
+.warn { color: #b3261e; font-weight: 600; }

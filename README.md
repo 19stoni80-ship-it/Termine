@@ -7,6 +7,7 @@ Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem
 - Pflichtfelder für alle: Terminart, Datum, Beginn, Ende, zuständige Person
   - Übersiedlung: Kunde, Adresse von, Adresse nach, Telefonnummer, dazu Strecke in Google Maps
   - Räumungen, Besichtigung: Kunde, Adresse, Telefonnummer
+  - Übersiedlung (je für von und nach) und Räumungen: Stockwerk und Lift (Pflicht), Trageweg, Halteverbotszone, Bemerkung zum Zugang (freiwillig); ⚠️ ohne Lift ab dem 2. Stock
   - Dove Tour: Filiale von (Rossmann/DM), Stadt, Filiale (Adresse)
   - Lager: keine Zusatzfelder
   - alle anderen: Kunde, Adresse (Telefon freiwillig)
