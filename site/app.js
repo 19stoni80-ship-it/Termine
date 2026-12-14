@@ -50,6 +50,7 @@ const TYPES = [
   { id: 'besichtigung',  name: 'Besichtigung',      color: '#1f7a4d', fields: CUSTOMER_PHONE },
   { id: 'dove',          name: 'Dove Tour',         color: '#c2185b', fields: [['chain', true], ['city', true], ['branch', true]] },
   { id: 'wahlplakat',    name: 'Wahlplakatständer', color: '#b4651a', fields: CUSTOMER },
+  { id: 'angebot',       name: 'Angebot schreiben', color: '#827717', fields: [['customer', true], ['phone', false], ['address', false]] },
   { id: 'lager',         name: 'Lager',             color: '#5f6b7a', fields: [] },
 ];
 const OTHER = { id: '', name: 'Sonstiges', color: '#98a2b3', fields: [['customer', false], ['address', false], ['phone', false]] };
@@ -330,11 +331,16 @@ function openDetail(id) {
 }
 $('#btnDetailClose').onclick = () => $('#dlgDetail').close();
 // Folgetermin aus Besichtigung: Kundendaten übernehmen
-const FOLLOW_UP_TYPES = ['uebersiedlung', 'raeumung', 'hv'];
+const FOLLOW_UP_TYPES = ['angebot', 'uebersiedlung', 'raeumung', 'hv'];
 function followUpPreset(visit, type) {
   const p = { type, customer: visit.customer, phone: visit.phone, people: staff(visit), fromVisit: visit.id,
     note: `Aus Besichtigung vom ${parseDate(visit.date).toLocaleDateString('de-AT')}` + (visit.note ? `\n${visit.note}` : '') };
   if (type === 'uebersiedlung') p.fromAddress = visit.address; else p.address = visit.address;
+  if (type === 'angebot') { // nächster Werktag, 30 Minuten
+    let d = addDays(parseDate(visit.date), 1);
+    while (d.getDay() === 0 || d.getDay() === 6) d = addDays(d, 1);
+    Object.assign(p, { date: isoDate(d), start: '09:00', end: '09:30' });
+  }
   return p;
 }
 $('#detailBody').addEventListener('click', e => {

@@ -3,7 +3,7 @@
 Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem Handy wie eine App installieren.
 
 ## Funktionen
-- Terminarten: Übersiedlung, Transport, HV aufstellen, Punschlieferungen, Räumungen, Besichtigung, Dove Tour, Wahlplakatständer, Lager (jede mit eigener Farbe)
+- Terminarten: Übersiedlung, Transport, HV aufstellen, Punschlieferungen, Räumungen, Besichtigung, Dove Tour, Wahlplakatständer, Angebot schreiben, Lager (jede mit eigener Farbe)
 - Pflichtfelder für alle: Terminart, Datum, Beginn, Ende, mindestens ein Mitarbeiter (mehrere möglich)
   - Übersiedlung: Kunde, Adresse von, Adresse nach, Telefonnummer, dazu Strecke in Google Maps
   - Räumungen, Besichtigung: Kunde, Adresse, Telefonnummer
@@ -12,7 +12,7 @@ Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem
   - Lager: keine Zusatzfelder
   - alle anderen: Kunde, Adresse (Telefon freiwillig)
 - Tages-, Wochen- und Monatsansicht, Filter nach Person und Terminart
-- Aus einer Besichtigung direkt Übersiedlung, Räumung oder HV aufstellen anlegen (Kundendaten werden übernommen, Termine sind verknüpft)
+- Aus einer Besichtigung direkt Angebot schreiben, Übersiedlung, Räumung oder HV aufstellen anlegen (Kundendaten werden übernommen, Termine sind verknüpft)
 - Jede Adresse öffnet Google Maps, Telefonnummer startet einen Anruf
 - Erinnerungen am Vortag und vor dem Termin (vorerst nur, solange die App geöffnet ist)
 - Sicherung als Datei und Wiederherstellen
