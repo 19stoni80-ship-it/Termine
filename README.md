@@ -18,8 +18,13 @@ Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem
 - Erinnerungen am Vortag und vor dem Termin (vorerst nur, solange die App geöffnet ist)
 - Sicherung als Datei und Wiederherstellen
 
-## Wichtig: aktueller Stand
-Die Termine werden **nur auf dem jeweiligen Gerät** gespeichert. Die Verbindung mit dem gemeinsamen Google Kalender, damit alle dieselben Termine sehen, folgt in einem späteren Schritt.
+## Anmeldung und gemeinsame Daten
+- Jeder Mitarbeiter meldet sich mit Name und Passwort an. Alle sehen dieselben Termine und Fotos.
+- Admins (Thomas, Marvin) legen unter ⚙︎ → „Mitarbeiter verwalten“ Mitarbeiter an, vergeben Startpasswörter, sperren oder machen andere zu Admins.
+- Neue Mitarbeiter legen bei der ersten Anmeldung ihr eigenes Passwort fest.
+- Ersteinrichtung: Beim allerersten Start gibt es noch keinen Benutzer. Der Einrichtungscode steht im Protokoll: `docker logs termine-api`. Wer ihn eingibt, wird erster Admin.
+- Termine, die vor dem Login nur auf einem Gerät lagen, lädt man unter ⚙︎ → „Alte Termine hochladen“ einmalig hoch.
+- Daten am Server: Docker-Volume `termine-daten` (Datei `db.json` und Ordner `photos/`). Sicherung z. B. mit `docker run --rm -v termine_termine-daten:/d -v $PWD:/b alpine tar czf /b/termine-daten.tgz -C /d .`
 
 ## Auf dem Handy installieren
 - **iPhone (Safari):** Seite öffnen → Teilen-Symbol → „Zum Home-Bildschirm“
@@ -31,7 +36,8 @@ Die App läuft als kleiner Caddy-Container `termine` auf dem Testserver (gleiche
 | Pfad | Zweck |
 |---|---|
 | `site/` | Die komplette App |
-| `Dockerfile`, `compose.yml` | Container `termine` im Docker-Netz `web`, ohne Port nach außen |
+| `server/` | Datenserver (Node.js, ohne Zusatzpakete): Anmeldung, Mitarbeiter, Termine, Fotos |
+| `Dockerfile`, `compose.yml` | Container `termine` (App, leitet `/api` weiter) und `termine-api` (Daten) im Docker-Netz `web`, ohne Port nach außen |
 | `deploy.ps1` | Erster bzw. manueller Deploy vom eigenen Rechner (nutzt den SSH-Eintrag `tonisteiner`) |
 | `deploy/caddy-add.sh` | Trägt die Domain einmalig in die Caddy-Konfiguration ein |
 | `setup-autodeploy.ps1` | Einmalige Einrichtung des automatischen Deploys |

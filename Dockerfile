@@ -1,5 +1,4 @@
-# Termine – statische Web-App, ausgeliefert von einem schlanken Caddy
+# Termine – App-Dateien über Caddy, /api/* geht an den Datenserver (Container termine-api)
 FROM caddy:2-alpine
-# Browser sollen jedes Mal nachfragen, ob es eine neue Version gibt (Cache-Control: no-cache)
-RUN printf ':80 {\n\troot * /usr/share/caddy\n\theader Cache-Control "no-cache"\n\tfile_server\n}\n' > /etc/caddy/Caddyfile
+RUN printf '{\n\tservers {\n\t\ttrusted_proxies static private_ranges\n\t}\n}\n:80 {\n\thandle /api/* {\n\t\treverse_proxy termine-api:3000\n\t}\n\thandle {\n\t\troot * /usr/share/caddy\n\t\theader Cache-Control "no-cache"\n\t\tfile_server\n\t}\n}\n' > /etc/caddy/Caddyfile
 COPY site/ /usr/share/caddy/

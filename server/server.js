@@ -1,0 +1,284 @@
+// Termine – kleiner Datenserver: Anmeldung, Mitarbeiter, Termine, Fotos.
+// Keine Abhängigkeiten, nur Node.js. Daten liegen in DATA_DIR (db.json + photos/).
+'use strict';
+const http = require('node:http');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const PORT = Number(process.env.PORT || 3000);
+const DATA = process.env.DATA_DIR || '/data';
+const DB_FILE = path.join(DATA, 'db.json');
+const PHOTO_DIR = path.join(DATA, 'photos');
+const SESSION_DAYS = 60;
+fs.mkdirSync(PHOTO_DIR, { recursive: true });
+
+/* ---------- Speicher ---------- */
+let db = { users: [], sessions: {}, events: {}, photos: {} };
+if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const tmp = DB_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(db));
+    fs.renameSync(tmp, DB_FILE);
+  }, 50);
+}
+const newId = () => crypto.randomUUID();
+const now = () => Date.now();
+
+/* ---------- Ersteinrichtung: Code nur im Server-Log ---------- */
+let setupCode = null;
+if (!db.users.length) {
+  setupCode = process.env.SETUP_CODE || crypto.randomBytes(4).toString('hex').toUpperCase();
+  console.log(`Ersteinrichtung: noch kein Benutzer. Einrichtungscode: ${setupCode}`);
+}
+
+/* ---------- Passwörter und Sitzungen ---------- */
+function hashPw(pw, salt = crypto.randomBytes(16).toString('hex')) {
+  return { salt, hash: crypto.scryptSync(pw, salt, 64).toString('hex') };
+}
+function checkPw(user, pw) {
+  const h = crypto.scryptSync(pw, user.salt, 64);
+  return crypto.timingSafeEqual(h, Buffer.from(user.hash, 'hex'));
+}
+const pwOk = pw => typeof pw === 'string' && pw.length >= 8 && pw.length <= 200;
+const nameKey = n => String(n || '').trim().toLowerCase();
+const publicUser = (u, full) => full
+  ? { id: u.id, name: u.name, role: u.role, active: u.active, mustChange: !!u.mustChange }
+  : { id: u.id, name: u.name, active: u.active };
+
+function cookies(req) {
+  return Object.fromEntries((req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
+}
+function sessionUser(req) {
+  const tok = cookies(req).termine_sid;
+  const s = tok && db.sessions[tok];
+  if (!s || s.expires < now()) return null;
+  const u = db.users.find(x => x.id === s.userId);
+  return u && u.active ? u : null;
+}
+function startSession(res, user) {
+  const tok = crypto.randomBytes(32).toString('hex');
+  db.sessions[tok] = { userId: user.id, expires: now() + SESSION_DAYS * 864e5 };
+  for (const [k, s] of Object.entries(db.sessions)) if (s.expires < now()) delete db.sessions[k];
+  save();
+  res.setHeader('Set-Cookie', `termine_sid=${tok}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`);
+}
+function endSessionsOf(userId, except) {
+  for (const [k, s] of Object.entries(db.sessions)) if (s.userId === userId && k !== except) delete db.sessions[k];
+}
+
+// Bremse gegen Passwort-Raten: max. 10 Fehlversuche je IP in 15 Minuten
+const fails = new Map();
+function tooMany(ip) {
+  const f = fails.get(ip);
+  return f && f.count >= 10 && now() - f.first < 15 * 60e3;
+}
+function failed(ip) {
+  const f = fails.get(ip);
+  if (!f || now() - f.first > 15 * 60e3) fails.set(ip, { count: 1, first: now() }); else f.count++;
+}
+
+/* ---------- HTTP-Helfer ---------- */
+function send(res, code, body, headers = {}) {
+  const isBuf = Buffer.isBuffer(body);
+  res.writeHead(code, { 'Content-Type': isBuf ? 'application/octet-stream' : 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
+  res.end(isBuf ? body : JSON.stringify(body ?? {}));
+}
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', c => { size += c.length; if (size > limit) { reject(Object.assign(new Error('zu groß'), { status: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function readJson(req, limit = 64 * 1024) {
+  const b = await readBody(req, limit);
+  try { return b.length ? JSON.parse(b.toString('utf8')) : {}; } catch { throw Object.assign(new Error('ungültige Daten'), { status: 400 }); }
+}
+const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+
+// Termin prüfen: nur einfache Werte, begrenzte Größe
+function cleanEvent(id, ev, user, old) {
+  if (!ev || typeof ev !== 'object' || Array.isArray(ev)) fail(400, 'ungültiger Termin');
+  const out = {};
+  for (const [k, v] of Object.entries(ev)) {
+    if (!/^[a-zA-Z][a-zA-Z0-9]{0,30}$/.test(k)) continue;
+    if (typeof v === 'string') out[k] = v.slice(0, 2000);
+    else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    else if (Array.isArray(v) && v.every(x => typeof x === 'string')) out[k] = v.slice(0, 50).map(x => x.slice(0, 100));
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(out.date || '') || !/^\d{2}:\d{2}$/.test(out.start || '') || !/^\d{2}:\d{2}$/.test(out.end || '')) fail(400, 'Datum oder Zeit fehlt');
+  out.id = id;
+  out.created = old?.created || out.created || now();
+  out.createdBy = old?.createdBy || user.name;
+  out.updated = now();
+  out.updatedBy = user.name;
+  return out;
+}
+
+/* ---------- Routen ---------- */
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname.replace(/\/+$/, '');
+  const m = req.method;
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  if (!p.startsWith('/api/')) {
+    // Nur zum Testen ohne Caddy: STATIC_DIR liefert die App-Dateien aus
+    if (process.env.STATIC_DIR && m === 'GET') {
+      const f = path.join(process.env.STATIC_DIR, path.normalize(url.pathname === '/' ? '/index.html' : url.pathname).replace(/^(\.\.[/\\])+/, ''));
+      if (f.startsWith(path.resolve(process.env.STATIC_DIR)) && fs.existsSync(f) && fs.statSync(f).isFile()) {
+        const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
+        return send(res, 200, fs.readFileSync(f), { 'Content-Type': types[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      }
+    }
+    return send(res, 404, { error: 'nicht gefunden' });
+  }
+  // Schutz gegen fremde Seiten: Schreibzugriffe nur mit eigenem Header
+  if (m !== 'GET' && req.headers['x-termine'] !== '1') return send(res, 403, { error: 'verboten' });
+
+  if (p === '/api/status' && m === 'GET') return send(res, 200, { setupNeeded: !db.users.length });
+
+  if (p === '/api/setup' && m === 'POST') {
+    if (db.users.length) fail(409, 'Schon eingerichtet');
+    if (tooMany(ip)) fail(429, 'Zu viele Versuche, bitte später nochmal');
+    const b = await readJson(req);
+    if (String(b.code || '').trim().toUpperCase() !== setupCode) { failed(ip); fail(403, 'Einrichtungscode stimmt nicht'); }
+    if (!nameKey(b.name)) fail(400, 'Name fehlt');
+    if (!pwOk(b.password)) fail(400, 'Passwort: mindestens 8 Zeichen');
+    const u = { id: newId(), name: String(b.name).trim().slice(0, 60), role: 'admin', active: true, created: now(), ...hashPw(b.password) };
+    db.users.push(u); setupCode = null;
+    startSession(res, u);
+    return send(res, 200, { user: publicUser(u, true) });
+  }
+
+  if (p === '/api/login' && m === 'POST') {
+    if (tooMany(ip)) fail(429, 'Zu viele Versuche, bitte in 15 Minuten nochmal');
+    const b = await readJson(req);
+    const u = db.users.find(x => nameKey(x.name) === nameKey(b.name));
+    if (!u || !u.active || typeof b.password !== 'string' || !checkPw(u, b.password)) { failed(ip); fail(401, 'Name oder Passwort falsch'); }
+    fails.delete(ip);
+    startSession(res, u);
+    return send(res, 200, { user: publicUser(u, true) });
+  }
+
+  if (p === '/api/logout' && m === 'POST') {
+    const tok = cookies(req).termine_sid;
+    if (tok) { delete db.sessions[tok]; save(); }
+    res.setHeader('Set-Cookie', 'termine_sid=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+    return send(res, 200, {});
+  }
+
+  // Ab hier nur angemeldet
+  const me = sessionUser(req);
+  if (!me) return send(res, 401, { error: 'Bitte anmelden' });
+  const isAdmin = me.role === 'admin';
+
+  if (p === '/api/me' && m === 'GET') return send(res, 200, { user: publicUser(me, true) });
+
+  if (p === '/api/me/password' && m === 'POST') {
+    const b = await readJson(req);
+    if (!me.mustChange && (typeof b.old !== 'string' || !checkPw(me, b.old))) fail(403, 'Altes Passwort stimmt nicht');
+    if (!pwOk(b.password)) fail(400, 'Passwort: mindestens 8 Zeichen');
+    Object.assign(me, hashPw(b.password), { mustChange: false });
+    endSessionsOf(me.id, cookies(req).termine_sid); save();
+    return send(res, 200, { user: publicUser(me, true) });
+  }
+
+  /* Mitarbeiter */
+  if (p === '/api/users' && m === 'GET') return send(res, 200, { users: db.users.map(u => publicUser(u, isAdmin)) });
+  if (p === '/api/users' && m === 'POST') {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    const b = await readJson(req);
+    const name = String(b.name || '').trim().slice(0, 60);
+    if (!name) fail(400, 'Name fehlt');
+    if (db.users.some(u => nameKey(u.name) === nameKey(name))) fail(409, 'Diesen Namen gibt es schon');
+    if (!pwOk(b.password)) fail(400, 'Startpasswort: mindestens 8 Zeichen');
+    const u = { id: newId(), name, role: b.role === 'admin' ? 'admin' : 'user', active: true, mustChange: true, created: now(), ...hashPw(b.password) };
+    db.users.push(u); save();
+    return send(res, 200, { user: publicUser(u, true) });
+  }
+  let r;
+  if ((r = p.match(/^\/api\/users\/([\w-]+)$/)) && m === 'PATCH') {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    const u = db.users.find(x => x.id === r[1]); if (!u) fail(404, 'Unbekannt');
+    const b = await readJson(req);
+    if (u.id === me.id && (b.active === false || (b.role && b.role !== 'admin'))) fail(400, 'Du kannst dich nicht selbst sperren oder zurückstufen');
+    if (typeof b.active === 'boolean') { u.active = b.active; if (!b.active) endSessionsOf(u.id); }
+    if (b.role === 'admin' || b.role === 'user') u.role = b.role;
+    if (b.password !== undefined) {
+      if (!pwOk(b.password)) fail(400, 'Startpasswort: mindestens 8 Zeichen');
+      Object.assign(u, hashPw(b.password), { mustChange: true }); endSessionsOf(u.id);
+    }
+    save();
+    return send(res, 200, { user: publicUser(u, true) });
+  }
+
+  /* Termine */
+  if (p === '/api/events' && m === 'GET') return send(res, 200, { events: Object.values(db.events) });
+  if ((r = p.match(/^\/api\/events\/([\w-]{1,80})$/))) {
+    const id = r[1];
+    if (m === 'PUT') {
+      const ev = cleanEvent(id, await readJson(req), me, db.events[id]);
+      db.events[id] = ev; save();
+      return send(res, 200, { event: ev });
+    }
+    if (m === 'DELETE') {
+      delete db.events[id];
+      for (const ph of Object.values(db.photos)) if (ph.eventId === id) removePhoto(ph.id);
+      save();
+      return send(res, 200, {});
+    }
+  }
+  if (p === '/api/import' && m === 'POST') {
+    const b = await readJson(req, 5 * 1024 * 1024);
+    let added = 0;
+    for (const ev of Array.isArray(b.events) ? b.events : []) {
+      const id = String(ev?.id || '');
+      if (!/^[\w-]{1,80}$/.test(id) || db.events[id]) continue;
+      try { db.events[id] = cleanEvent(id, ev, me, null); added++; } catch {}
+    }
+    save();
+    return send(res, 200, { added });
+  }
+
+  /* Fotos */
+  if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/photos$/))) {
+    const eventId = r[1];
+    if (m === 'GET') return send(res, 200, { photos: Object.values(db.photos).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created) });
+    if (m === 'POST') {
+      const buf = await readBody(req, 8 * 1024 * 1024);
+      if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) fail(400, 'Nur JPEG-Fotos');
+      const id = newId();
+      fs.writeFileSync(path.join(PHOTO_DIR, id + '.jpg'), buf);
+      db.photos[id] = { id, eventId, created: now(), by: me.name, size: buf.length };
+      if (db.events[eventId]) db.events[eventId].photos = Object.values(db.photos).filter(x => x.eventId === eventId).length;
+      save();
+      return send(res, 200, { photo: db.photos[id] });
+    }
+  }
+  if ((r = p.match(/^\/api\/photos\/([\w-]+)$/))) {
+    const ph = db.photos[r[1]]; if (!ph) fail(404, 'Foto nicht gefunden');
+    if (m === 'GET') return send(res, 200, fs.readFileSync(path.join(PHOTO_DIR, ph.id + '.jpg')), { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=31536000, immutable' });
+    if (m === 'DELETE') {
+      removePhoto(ph.id);
+      if (db.events[ph.eventId]) db.events[ph.eventId].photos = Object.values(db.photos).filter(x => x.eventId === ph.eventId).length;
+      save(); return send(res, 200, {});
+    }
+  }
+  return send(res, 404, { error: 'nicht gefunden' });
+}
+function removePhoto(id) {
+  delete db.photos[id];
+  fs.rmSync(path.join(PHOTO_DIR, id + '.jpg'), { force: true });
+}
+
+http.createServer((req, res) => {
+  handle(req, res).catch(err => {
+    if (!err.status) console.error(err);
+    send(res, err.status || 500, { error: err.status ? err.message : 'Serverfehler' });
+  });
+}).listen(PORT, () => console.log(`Termine-Server läuft auf Port ${PORT}`));

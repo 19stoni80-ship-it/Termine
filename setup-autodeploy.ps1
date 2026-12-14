@@ -52,7 +52,7 @@ ssh tonisteiner "grep -q 'termine-deploy' ~/.ssh/authorized_keys && echo 'Schlü
 Step '4. Test-Deploy mit dem neuen Schlüssel'
 Push-Location $Here
 $keyQ = '"' + $Key + '"'
-cmd /c "tar -czf - site Dockerfile compose.yml | ssh -i $keyQ -o IdentitiesOnly=yes -o BatchMode=yes $Target"
+cmd /c "tar -czf - site server Dockerfile compose.yml | ssh -i $keyQ -o IdentitiesOnly=yes -o BatchMode=yes $Target"
 $rc = $LASTEXITCODE
 Pop-Location
 if ($rc -ne 0) { Write-Host "Test-Deploy fehlgeschlagen (Code $rc). Bitte Bildschirmfoto an Claude schicken." -ForegroundColor Red; Read-Host 'Enter'; exit 1 }

@@ -3,9 +3,23 @@ services:
     build: .
     container_name: termine
     restart: unless-stopped
+    depends_on:
+      - termine-api
     networks:
       - web
     # Keine ports: – der Zugriff läuft ausschließlich über den Caddy-Container (Netzwerk "web").
+
+  termine-api:
+    build: ./server
+    container_name: termine-api
+    restart: unless-stopped
+    volumes:
+      - termine-daten:/data   # Termine, Mitarbeiter, Fotos – bleibt bei Updates erhalten
+    networks:
+      - web
+
+volumes:
+  termine-daten:
 
 networks:
   web:

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "server/**"
       - "Dockerfile"
       - "compose.yml"
       - ".github/workflows/deploy.yml"
@@ -45,7 +46,7 @@ jobs:
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
-          tar -czf - site Dockerfile compose.yml \
+          tar -czf - site server Dockerfile compose.yml \
             | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$DEPLOY_HOST"
 
       - name: Seite prüfen

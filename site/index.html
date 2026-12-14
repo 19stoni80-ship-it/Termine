@@ -102,28 +102,31 @@
 <dialog id="dlgSettings">
   <form id="formSettings" method="dialog">
     <h3>Einstellungen</h3>
-    <label>Mitarbeiter (einer pro Zeile)
-      <textarea name="people" rows="6"></textarea>
-    </label>
+    <fieldset>
+      <legend>Konto</legend>
+      <p id="meInfo"></p>
+      <div class="actions">
+        <button type="button" id="btnChangePw">Passwort ändern</button>
+        <button type="button" id="btnLogout">Abmelden</button>
+        <button type="button" id="btnUsers" class="primary">Mitarbeiter verwalten</button>
+      </div>
+    </fieldset>
     <fieldset>
       <legend>Erinnerungen</legend>
       <label class="check"><input type="checkbox" name="remindDay"> Am Vortag um
         <input type="time" name="remindDayTime" class="inline"></label>
       <label class="check"><input type="checkbox" name="remindBefore">
         <input type="number" name="remindMinutes" min="5" max="600" step="5" class="inline num"> Minuten vorher</label>
-      <label class="check"><input type="checkbox" name="onlyMine"> Nur für meine Termine, ich bin:
-        <select name="me" class="inline"></select></label>
+      <label class="check"><input type="checkbox" name="onlyMine"> Nur für Termine, bei denen ich eingeteilt bin</label>
       <button type="button" id="btnNotify">Benachrichtigungen erlauben</button>
       <p class="hint">Erinnerungen kommen vorerst nur, solange die App geöffnet ist.</p>
     </fieldset>
-    <fieldset>
-      <legend>Datensicherung</legend>
-      <p class="hint">Die Termine sind vorerst nur auf diesem Gerät gespeichert.</p>
-      <div class="actions">
-        <button type="button" id="btnExport">Sichern (Datei)</button>
-        <label class="file-btn">Wiederherstellen<input type="file" id="fileImport" accept="application/json"></label>
-      </div>
+    <fieldset id="uploadBox" hidden>
+      <legend>Alte Termine hochladen</legend>
+      <p class="hint" id="uploadInfo"></p>
+      <button type="button" id="btnUpload" class="primary">Jetzt hochladen</button>
     </fieldset>
+    <div class="actions"><button type="button" id="btnExport">Sicherung herunterladen (Datei)</button></div>
     <div class="actions">
       <span class="spacer"></span>
       <button type="button" id="btnSettingsCancel">Abbrechen</button>
@@ -131,6 +134,39 @@
     </div>
   </form>
 </dialog>
+
+<!-- Mitarbeiter verwalten -->
+<dialog id="dlgUsers">
+  <h3>Mitarbeiter verwalten</h3>
+  <div id="userList"></div>
+  <p id="userError" class="error" hidden></p>
+  <form id="formNewUser" class="new-user">
+    <h4>Neuer Mitarbeiter</h4>
+    <label>Name<input name="name" required autocomplete="off"></label>
+    <label>Startpasswort (mind. 8 Zeichen)<input name="password" required minlength="8" autocomplete="new-password"></label>
+    <label class="check"><input type="checkbox" name="admin"> Admin (darf Mitarbeiter verwalten)</label>
+    <p class="hint">Der Mitarbeiter meldet sich mit Name und Startpasswort an und legt dann ein eigenes Passwort fest.</p>
+    <div class="actions"><span class="spacer"></span><button type="submit" class="primary">Anlegen</button></div>
+  </form>
+  <div class="actions"><span class="spacer"></span><button type="button" id="btnUsersClose">Schließen</button></div>
+</dialog>
+
+<!-- Anmeldung -->
+<div id="loginView" hidden>
+  <form id="formLogin" class="login-card">
+    <img src="logo-header.png" alt="E&amp;S GmbH" class="login-logo">
+    <h2 id="loginTitle">Anmelden</h2>
+    <p id="loginMsg" class="hint" hidden></p>
+    <label data-for="setup">Einrichtungscode<input name="code" autocomplete="off"></label>
+    <label data-for="login setup">Name<input name="name" autocomplete="username"></label>
+    <label data-for="change">Bisheriges Passwort (leer lassen beim ersten Mal)<input type="password" name="old" autocomplete="current-password"></label>
+    <label data-for="login setup change">Passwort<input type="password" name="password" autocomplete="current-password"></label>
+    <label data-for="setup change">Passwort wiederholen<input type="password" name="password2" autocomplete="new-password"></label>
+    <p id="loginError" class="error" hidden></p>
+    <button type="submit" class="primary big">Weiter</button>
+    <p class="hint" data-for="setup">Den Einrichtungscode findet ihr im Protokoll des Servers. Der erste Benutzer wird Admin.</p>
+  </form>
+</div>
 
 <script src="app.js"></script>
 </body>

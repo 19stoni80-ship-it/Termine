@@ -1,4 +1,4 @@
-const CACHE = 'termine-v4';
+const CACHE = 'termine-v5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'logo-header.png', 'favicon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
@@ -11,6 +11,7 @@ self.addEventListener('activate', e => {
 // Netzwerk zuerst, damit Updates sofort ankommen; offline aus dem Cache
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  if (new URL(e.request.url).pathname.startsWith('/api/')) return; // Daten immer frisch vom Server
   e.respondWith(
     // no-cache: immer beim Server nachfragen, ob es eine neue Version gibt (sonst nutzt der Browser alte Dateien)
     fetch(e.request, { cache: 'no-cache' }).then(r => {

@@ -72,7 +72,7 @@ function eventPlace(ev) {
   return ev.branch || '';
 }
 
-/* ---------- Speicher (vorerst nur auf diesem Gerät) ---------- */
+/* ---------- Speicher: Termine liegen am Server, hier nur Einstellungen und Zwischenspeicher ---------- */
 const store = {
   get(key, fallback) {
     try { const v = localStorage.getItem('termine.' + key); return v ? JSON.parse(v) : fallback; }
@@ -80,15 +80,41 @@ const store = {
   },
   set(key, value) { localStorage.setItem('termine.' + key, JSON.stringify(value)); },
 };
-let events = store.get('events', []);
+const cache = store.get('cache', {});
+let events = cache.events || [];
 let settings = Object.assign({
-  people: ['Thomas'],
+  people: cache.people || [],
   remindDay: true, remindDayTime: '18:00',
   remindBefore: true, remindMinutes: 60,
   onlyMine: false, me: '',
 }, store.get('settings', {}));
-const saveEvents = () => store.set('events', events);
-const saveSettings = () => store.set('settings', settings);
+const saveSettings = () => { const { people, me, ...prefs } = settings; store.set('settings', prefs); };
+
+/* ---------- Server-Zugriff ---------- */
+let me = null;      // angemeldeter Mitarbeiter
+let users = [];     // alle Mitarbeiter
+async function api(method, url, body, raw) {
+  const headers = { 'X-Termine': '1' };
+  if (body !== undefined) headers['Content-Type'] = raw ? 'image/jpeg' : 'application/json';
+  let r;
+  try { r = await fetch(url, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : raw ? body : JSON.stringify(body) }); }
+  catch { throw new Error('Keine Verbindung zum Server'); }
+  const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
+  if (r.status === 401 && me && !url.endsWith('/login')) { me = null; showLogin('login', 'Bitte neu anmelden.'); }
+  if (!r.ok) throw Object.assign(new Error(data?.error || `Fehler ${r.status}`), { status: r.status });
+  return data;
+}
+const cacheData = () => store.set('cache', { events, people: settings.people });
+async function loadAll() {
+  const [u, e] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/events')]);
+  users = u.users;
+  settings.people = users.filter(x => x.active).map(x => x.name);
+  settings.me = me.name;
+  events = e.events;
+  cacheData(); refreshSelects(); render(); checkReminders();
+}
+const anyDialogOpen = () => !!document.querySelector('dialog[open]');
+setInterval(() => { if (me && !document.hidden && !anyDialogOpen()) loadAll().catch(() => {}); }, 30000);
 
 /* ---------- Datums-Helfer ---------- */
 const pad = n => String(n).padStart(2, '0');
@@ -237,7 +263,7 @@ function openForm(ev, preset = {}) {
   $('#formError').hidden = true;
   $('#btnDelete').hidden = !ev;
   formEventId = ev?.id || newId(); formIsNew = !ev;
-  freeUrls(); renderFormPhotos();
+  renderFormPhotos();
   $('#dlgEvent').showModal();
 }
 function validate() {
@@ -270,54 +296,59 @@ form.addEventListener('submit', async e => {
   data.person = data.people[0]; // für ältere Versionen
   const own = t.fields.map(([k]) => k);
   for (const k of ALL_FIELDS) data[k] = own.includes(k) ? form[k].value.trim() : '';
-  if (editingId) {
-    const i = events.findIndex(x => x.id === editingId);
-    events[i] = { ...events[i], ...data, updated: Date.now() };
-  } else {
-    events.push({ id: formEventId, ...data,
-      ...(linkFromVisit ? { fromVisit: linkFromVisit } : {}), created: Date.now() });
-  }
-  if (!PHOTO_TYPES.includes(data.type)) await deletePhotosOf(formEventId);
-  const ev = events.find(x => x.id === formEventId);
-  ev.photos = await photoCount(formEventId);
+  const old = events.find(x => x.id === formEventId);
+  const ev = { ...(old || {}), ...data, ...(!old && linkFromVisit ? { fromVisit: linkFromVisit } : {}) };
+  const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+  try {
+    if (!PHOTO_TYPES.includes(data.type)) await deletePhotosOf(formEventId);
+    ev.photos = await photoCount(formEventId);
+    const saved = (await api('PUT', '/api/events/' + encodeURIComponent(formEventId), ev)).event;
+    const i = events.findIndex(x => x.id === formEventId);
+    if (i >= 0) events[i] = saved; else events.push(saved);
+    cacheData();
+  } catch (err) {
+    $('#formError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#formError').hidden = false;
+    return;
+  } finally { btn.disabled = false; }
   formIsNew = false; // gespeichert: Fotos behalten
-  saveEvents();
   $('#dlgEvent').close();
   cursor = parseDate(data.date);
   render();
 });
 form.type.addEventListener('change', () => { updateExtraFields(); renderFormPhotos(); });
 // Neuer Termin abgebrochen: dabei aufgenommene Fotos wieder entfernen
-$('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf(formEventId); formIsNew = false; } });
+$('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf(formEventId).catch(() => {}); formIsNew = false; } });
 form.addEventListener('input', e => e.target.classList.remove('invalid'));
 $('#btnCancel').onclick = () => $('#dlgEvent').close();
-$('#btnDelete').onclick = () => {
+$('#btnDelete').onclick = async () => {
   if (!editingId || !confirm('Diesen Termin wirklich löschen?')) return;
+  try { await api('DELETE', '/api/events/' + encodeURIComponent(editingId)); }
+  catch (err) { $('#formError').textContent = 'Löschen hat nicht geklappt: ' + err.message; $('#formError').hidden = false; return; }
   events = events.filter(x => x.id !== editingId);
-  deletePhotosOf(editingId);
-  saveEvents(); $('#dlgEvent').close(); render();
+  cacheData(); $('#dlgEvent').close(); render();
 };
 
 
-/* ---------- Fotos (IndexedDB, nur auf diesem Gerät) ---------- */
+/* ---------- Fotos (am Server) ---------- */
 const PHOTO_TYPES = ['uebersiedlung', 'raeumung', 'besichtigung'];
-const photoDb = new Promise((res, rej) => {
-  const r = indexedDB.open('termine-fotos', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' }).createIndex('eventId', 'eventId');
-  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-});
-async function photoTx(mode, fn) {
-  const db = await photoDb;
-  return new Promise((res, rej) => {
-    const tx = db.transaction('photos', mode); const st = tx.objectStore('photos');
-    const out = fn(st); tx.oncomplete = () => res(out?.result ?? out); tx.onerror = () => rej(tx.error);
+const photoUrl = id => '/api/photos/' + encodeURIComponent(id);
+const photosOf = async eventId => (await api('GET', `/api/events/${encodeURIComponent(eventId)}/photos`)).photos;
+const putPhoto = (eventId, blob) => api('POST', `/api/events/${encodeURIComponent(eventId)}/photos`, blob, true);
+const deletePhoto = id => api('DELETE', photoUrl(id));
+async function deletePhotosOf(eventId) { for (const ph of await photosOf(eventId)) await deletePhoto(ph.id); }
+const newId = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
+// Alte Fotos, die vor dem Login nur auf dem Gerät lagen (für das Hochladen)
+function localPhotoDb() {
+  return new Promise(res => {
+    const r = indexedDB.open('termine-fotos', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' }).createIndex('eventId', 'eventId');
+    r.onsuccess = () => res(r.result); r.onerror = () => res(null);
   });
 }
-const photosOf = eventId => photoTx('readonly', st => st.index('eventId').getAll(eventId)).then(l => (l || []).sort((a, b) => a.created - b.created));
-const putPhoto = ph => photoTx('readwrite', st => { st.put(ph); });
-const deletePhoto = id => photoTx('readwrite', st => { st.delete(id); });
-async function deletePhotosOf(eventId) { for (const ph of await photosOf(eventId)) await deletePhoto(ph.id); }
-const newId = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
+async function localPhotos() {
+  const db = await localPhotoDb(); if (!db) return [];
+  return new Promise(res => { const q = db.transaction('photos').objectStore('photos').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); });
+}
 // Foto verkleinern: lange Seite max. 1600 px, JPEG
 async function shrink(file) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -327,9 +358,6 @@ async function shrink(file) {
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
   return new Promise(r => c.toBlob(r, 'image/jpeg', 0.75));
 }
-const urls = [];
-const blobUrl = b => { const u = URL.createObjectURL(b); urls.push(u); return u; };
-const freeUrls = () => { while (urls.length) URL.revokeObjectURL(urls.pop()); };
 
 // Im Formular: Fotos werden sofort unter der (ggf. neuen) Termin-ID gespeichert
 let formEventId = null, formIsNew = false;
@@ -337,16 +365,17 @@ async function renderFormPhotos() {
   const box = $('#photoBox');
   const show = PHOTO_TYPES.includes(form.type.value);
   box.hidden = !show; if (!show) return;
-  const list = await photosOf(formEventId);
+  let list = [];
+  try { list = await photosOf(formEventId); } catch {}
   box.querySelector('.thumbs').innerHTML = list.map(ph =>
-    `<span class="thumb"><img src="${blobUrl(ph.blob)}" alt="Foto" data-photo="${ph.id}"><button type="button" class="thumb-del" data-del="${ph.id}" aria-label="Foto löschen">×</button></span>`).join('')
+    `<span class="thumb"><img src="${photoUrl(ph.id)}" alt="Foto" loading="lazy" data-photo="${ph.id}"><button type="button" class="thumb-del" data-del="${ph.id}" aria-label="Foto löschen">×</button></span>`).join('')
     || '<span class="hint">Noch keine Fotos.</span>';
 }
 async function addPhotos(files) {
   const box = $('#photoBox'); box.classList.add('busy');
   try {
-    for (const f of files) await putPhoto({ id: newId(), eventId: formEventId, blob: await shrink(f), created: Date.now() });
-  } catch (err) { alert('Das Foto konnte nicht gespeichert werden.'); }
+    for (const f of files) await putPhoto(formEventId, await shrink(f));
+  } catch (err) { alert('Das Foto konnte nicht gespeichert werden: ' + err.message); }
   box.classList.remove('busy');
   renderFormPhotos();
 }
@@ -387,6 +416,7 @@ async function openDetail(id) {
   }
   if (ev.fromAddress && ev.toAddress) rows.push(['Route', `<a href="${routeUrl(ev.fromAddress, ev.toAddress)}" target="_blank" rel="noopener">Strecke in Google Maps</a>`]);
   if (ev.note) rows.push(['Notiz', esc(ev.note).replace(/\n/g, '<br>')]);
+  if (ev.updatedBy) rows.push(['Zuletzt geändert', `${esc(ev.updatedBy)}, ${esc(new Date(ev.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}`]);
   // Verknüpfungen Besichtigung <-> Folgetermine
   const linkTo = x => `<a href="#" class="ev-link" data-id="${esc(x.id)}">${esc(typeById(x.type).name)} am ${esc(parseDate(x.date).toLocaleDateString('de-AT'))} (${esc(x.start)})</a>`;
   const visit = ev.fromVisit && events.find(x => x.id === ev.fromVisit);
@@ -400,15 +430,16 @@ async function openDetail(id) {
   $('#detailBody').innerHTML = `<div class="detail"><h3>${esc(eventTitle(ev))}</h3>
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${create}</div>`;
   $('#dlgDetail').showModal();
-  freeUrls();
   // Fotos des Termins und ggf. der Besichtigung
   const groups = [[ev.id, 'Fotos']];
   if (ev.fromVisit) groups.push([ev.fromVisit, 'Fotos der Besichtigung']);
   for (const [id, label] of groups) {
-    const list = await photosOf(id); if (!list.length) continue;
+    let list = [];
+    try { list = await photosOf(id); } catch {}
+    if (!list.length || detailId !== ev.id) continue;
     const anchor = $('#detailBody .followup');
     (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
-      <div class="thumbs">${list.map(ph => `<span class="thumb"><img src="${blobUrl(ph.blob)}" alt="Foto" data-photo="${ph.id}"></span>`).join('')}</div></div>`);
+      <div class="thumbs">${list.map(ph => `<span class="thumb"><img src="${photoUrl(ph.id)}" alt="Foto" loading="lazy" data-photo="${ph.id}"></span>`).join('')}</div></div>`);
   }
 }
 $('#btnDetailClose').onclick = () => $('#dlgDetail').close();
@@ -449,63 +480,148 @@ $('#btnDetailEdit').onclick = () => { $('#dlgDetail').close(); openForm(events.f
 
 /* ---------- Einstellungen ---------- */
 const sForm = $('#formSettings');
-function openSettings() {
-  sForm.people.value = settings.people.join('\n');
+async function openSettings() {
   sForm.remindDay.checked = settings.remindDay;
   sForm.remindDayTime.value = settings.remindDayTime;
   sForm.remindBefore.checked = settings.remindBefore;
   sForm.remindMinutes.value = settings.remindMinutes;
   sForm.onlyMine.checked = settings.onlyMine;
-  fillSelect(sForm.me, settings.people.map(p => [p, p]), '–');
-  sForm.me.value = settings.me;
+  $('#meInfo').innerHTML = me ? `Angemeldet als <b>${esc(me.name)}</b>${me.role === 'admin' ? ' (Admin)' : ''}` : '';
+  $('#btnUsers').hidden = me?.role !== 'admin';
+  $('#btnExport').hidden = me?.role !== 'admin';
+  const local = store.get('events', []);
+  const lp = await localPhotos();
+  $('#uploadBox').hidden = !(local.length || lp.length) || store.get('uploaded', false);
+  $('#uploadInfo').textContent = `Auf diesem Gerät liegen noch ${local.length} Termine und ${lp.length} Fotos aus der Zeit vor dem Login.`;
   updateNotifyButton();
   $('#dlgSettings').showModal();
 }
 sForm.addEventListener('submit', () => {
-  const people = [...new Set(sForm.people.value.split('\n').map(s => s.trim()).filter(Boolean))];
-  settings = {
-    people: people.length ? people : settings.people,
+  Object.assign(settings, {
     remindDay: sForm.remindDay.checked, remindDayTime: sForm.remindDayTime.value || '18:00',
     remindBefore: sForm.remindBefore.checked, remindMinutes: Math.max(5, Number(sForm.remindMinutes.value) || 60),
-    onlyMine: sForm.onlyMine.checked, me: sForm.me.value,
-  };
-  saveSettings(); refreshSelects(); render();
-});
-sForm.people.addEventListener('input', () => {
-  const keep = sForm.me.value;
-  fillSelect(sForm.me, sForm.people.value.split('\n').map(s => s.trim()).filter(Boolean).map(p => [p, p]), '–');
-  sForm.me.value = keep;
+    onlyMine: sForm.onlyMine.checked,
+  });
+  saveSettings(); render();
 });
 $('#btnSettingsCancel').onclick = () => $('#dlgSettings').close();
+$('#btnLogout').onclick = async () => {
+  try { await api('POST', '/api/logout', {}); } catch {}
+  me = null; events = []; store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
+};
+$('#btnChangePw').onclick = () => { $('#dlgSettings').close(); showLogin('change'); };
 
-const toDataUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
-$('#btnExport').onclick = async () => {
-  const all = await photoTx('readonly', st => st.getAll());
-  const photos = [];
-  for (const ph of all || []) photos.push({ id: ph.id, eventId: ph.eventId, created: ph.created, data: await toDataUrl(ph.blob) });
-  const blob = new Blob([JSON.stringify({ version: 2, events, settings, photos })], { type: 'application/json' });
+// Termine und Fotos von vor dem Login einmalig auf den Server laden
+$('#btnUpload').onclick = async () => {
+  const b = $('#btnUpload'); b.disabled = true; b.textContent = 'Wird hochgeladen …';
+  try {
+    const local = store.get('events', []);
+    const res = await api('POST', '/api/import', { events: local });
+    let n = 0;
+    for (const ph of await localPhotos()) { await putPhoto(ph.eventId, ph.blob); n++; }
+    store.set('uploaded', true);
+    alert(`Fertig: ${res.added} Termine und ${n} Fotos hochgeladen.`);
+    $('#dlgSettings').close(); loadAll();
+  } catch (err) { alert('Hochladen hat nicht geklappt: ' + err.message); }
+  b.disabled = false; b.textContent = 'Jetzt hochladen';
+};
+
+// Sicherung aller Termine als Datei (nur Admins)
+$('#btnExport').onclick = () => {
+  const blob = new Blob([JSON.stringify({ version: 3, events }, null, 1)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `termine-sicherung-${todayIso()}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
-$('#fileImport').onchange = async e => {
-  const file = e.target.files[0]; if (!file) return;
+
+/* ---------- Mitarbeiter verwalten (Admins) ---------- */
+async function openUsers() {
+  $('#dlgSettings').close();
+  $('#userError').hidden = true;
+  await renderUsers();
+  $('#dlgUsers').showModal();
+}
+async function renderUsers() {
+  users = (await api('GET', '/api/users')).users;
+  $('#userList').innerHTML = users.map(u => `<div class="user-row ${u.active ? '' : 'inactive'}" data-uid="${u.id}">
+    <span class="avatar">${esc(u.name.slice(0, 1).toUpperCase())}</span>
+    <span class="user-name">${esc(u.name)}${u.role === 'admin' ? ' <span class="badge" style="--c:#1f5fa8">Admin</span>' : ''}${u.active ? '' : ' <span class="badge" style="--c:#98a2b3">gesperrt</span>'}${u.mustChange ? '<br><small>muss Passwort noch festlegen</small>' : ''}</span>
+    ${u.id === me.id ? '<small>du</small>' : `<span class="user-actions">
+      <button type="button" data-act="pw">Passwort</button>
+      <button type="button" data-act="role">${u.role === 'admin' ? 'Kein Admin' : 'Admin'}</button>
+      <button type="button" data-act="active">${u.active ? 'Sperren' : 'Entsperren'}</button></span>`}
+  </div>`).join('');
+}
+$('#userList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const u = users.find(x => x.id === b.closest('[data-uid]').dataset.uid);
+  let body;
+  if (b.dataset.act === 'pw') {
+    const pw = prompt(`Neues Startpasswort für ${u.name} (mind. 8 Zeichen). ${u.name} legt danach ein eigenes fest.`);
+    if (!pw) return; body = { password: pw };
+  } else if (b.dataset.act === 'role') body = { role: u.role === 'admin' ? 'user' : 'admin' };
+  else body = { active: !u.active };
+  try { await api('PATCH', '/api/users/' + u.id, body); $('#userError').hidden = true; await renderUsers(); loadAll(); }
+  catch (err) { $('#userError').textContent = err.message; $('#userError').hidden = false; }
+});
+$('#formNewUser').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
   try {
-    const data = JSON.parse(await file.text());
-    if (!Array.isArray(data.events)) throw new Error();
-    if (!confirm(`${data.events.length} Termine wiederherstellen? Die Termine auf diesem Gerät werden dabei ersetzt.`)) return;
-    events = data.events; saveEvents();
-    if (Array.isArray(data.photos)) {
-      await photoTx('readwrite', st => { st.clear(); });
-      for (const ph of data.photos) await putPhoto({ id: ph.id, eventId: ph.eventId, created: ph.created, blob: await (await fetch(ph.data)).blob() });
+    await api('POST', '/api/users', { name: f.name.value.trim(), password: f.password.value, role: f.admin.checked ? 'admin' : 'user' });
+    f.reset(); $('#userError').hidden = true; await renderUsers(); loadAll();
+  } catch (err) { $('#userError').textContent = err.message; $('#userError').hidden = false; }
+});
+$('#btnUsers').onclick = openUsers;
+$('#btnUsersClose').onclick = () => $('#dlgUsers').close();
+
+/* ---------- Anmelden ---------- */
+// mode: 'login' | 'setup' (erster Admin) | 'change' (eigenes Passwort festlegen)
+function showLogin(mode, msg = '') {
+  const v = $('#loginView');
+  v.dataset.mode = mode;
+  v.querySelectorAll('[data-for]').forEach(el => el.hidden = !el.dataset.for.split(' ').includes(mode));
+  $('#loginTitle').textContent = { login: 'Anmelden', setup: 'Ersteinrichtung', change: 'Passwort festlegen' }[mode];
+  $('#loginMsg').textContent = msg; $('#loginMsg').hidden = !msg;
+  $('#loginError').hidden = true;
+  $('#formLogin').reset();
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  v.hidden = false;
+  setTimeout(() => v.querySelector('input:not([hidden] input)')?.focus(), 50);
+}
+$('#formLogin').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, mode = $('#loginView').dataset.mode;
+  const err = m => { $('#loginError').textContent = m; $('#loginError').hidden = false; };
+  try {
+    if (mode !== 'login' && f.password.value !== f.password2.value) return err('Die beiden Passwörter sind nicht gleich.');
+    let r;
+    if (mode === 'login') r = await api('POST', '/api/login', { name: f.name.value, password: f.password.value });
+    else if (mode === 'setup') r = await api('POST', '/api/setup', { code: f.code.value, name: f.name.value, password: f.password.value });
+    else r = await api('POST', '/api/me/password', { old: f.old.value, password: f.password.value });
+    me = r.user;
+    if (me.mustChange) return showLogin('change', `Hallo ${me.name}, bitte lege jetzt dein eigenes Passwort fest.`);
+    $('#loginView').hidden = true;
+    await loadAll();
+  } catch (x) { err(x.message); }
+});
+async function start() {
+  try {
+    me = (await api('GET', '/api/me')).user;
+  } catch (x) {
+    if (x.status === 401) {
+      const st = await api('GET', '/api/status').catch(() => ({}));
+      return showLogin(st.setupNeeded ? 'setup' : 'login');
     }
-    if (data.settings) { settings = { ...settings, ...data.settings }; saveSettings(); }
-    $('#dlgSettings').close(); refreshSelects(); render();
-  } catch { alert('Diese Datei ist keine gültige Sicherung.'); }
-  e.target.value = '';
-};
+    // offline: zuletzt geladene Termine anzeigen
+    render(); return;
+  }
+  if (me.mustChange) return showLogin('change', `Hallo ${me.name}, bitte lege jetzt dein eigenes Passwort fest.`);
+  $('#loginView').hidden = true;
+  loadAll().catch(() => {});
+}
 
 /* ---------- Erinnerungen ---------- */
 function updateNotifyButton() {
@@ -697,5 +813,5 @@ refreshSelects();
 render();
 checkReminders();
 setInterval(checkReminders, 60000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); render(); } });
-if (!store.get('settings', null)) openSettings(); // beim ersten Start Personen eintragen
+document.addEventListener('visibilitychange', () => { if (!document.hidden && me) loadAll().catch(() => render()); });
+start();
