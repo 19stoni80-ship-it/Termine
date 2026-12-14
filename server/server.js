@@ -217,6 +217,16 @@ async function handle(req, res) {
     return send(res, 200, { user: publicUser(u, true) });
   }
 
+  if ((r = p.match(/^\/api\/users\/([\w-]+)$/)) && m === 'DELETE') {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    const u = db.users.find(x => x.id === r[1]); if (!u) fail(404, 'Unbekannt');
+    if (u.id === me.id) fail(400, 'Du kannst dich nicht selbst löschen');
+    db.users = db.users.filter(x => x.id !== u.id);
+    endSessionsOf(u.id); save();
+    // Termine behalten den Namen als Text, damit nichts verloren geht
+    return send(res, 200, {});
+  }
+
   /* Termine */
   if (p === '/api/events' && m === 'GET') return send(res, 200, { events: Object.values(db.events) });
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})$/))) {

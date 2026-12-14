@@ -551,13 +551,20 @@ async function renderUsers() {
     ${u.id === me.id ? '<small>du</small>' : `<span class="user-actions">
       <button type="button" data-act="pw">Passwort</button>
       <button type="button" data-act="role">${u.role === 'admin' ? 'Kein Admin' : 'Admin'}</button>
-      <button type="button" data-act="active">${u.active ? 'Sperren' : 'Entsperren'}</button></span>`}
+      <button type="button" data-act="active">${u.active ? 'Sperren' : 'Entsperren'}</button>
+      <button type="button" data-act="delete" class="danger">Löschen</button></span>`}
   </div>`).join('');
 }
 $('#userList').addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const u = users.find(x => x.id === b.closest('[data-uid]').dataset.uid);
   let body;
+  if (b.dataset.act === 'delete') {
+    if (!confirm(`${u.name} wirklich löschen? ${u.name} kann sich dann nicht mehr anmelden. In bisherigen Terminen bleibt der Name stehen.`)) return;
+    try { await api('DELETE', '/api/users/' + u.id); $('#userError').hidden = true; await renderUsers(); loadAll(); }
+    catch (err) { $('#userError').textContent = err.message; $('#userError').hidden = false; }
+    return;
+  }
   if (b.dataset.act === 'pw') {
     const pw = prompt(`Neues Startpasswort für ${u.name} (mind. 8 Zeichen). ${u.name} legt danach ein eigenes fest.`);
     if (!pw) return; body = { password: pw };
