@@ -345,11 +345,13 @@ async function deleteEvents(ids) {
   }
   cacheData(); render();
 }
+const visitWarning = id => { const n = events.filter(x => x.fromVisit === id).length;
+  return n ? `\n\nAchtung: Zu dieser Besichtigung gibt es ${n === 1 ? 'einen Folgetermin' : n + ' Folgetermine'}. Fotos, Videos, PDFs, Kalkulation und Angebot der Besichtigung sind dann auch dort weg.` : ''; };
 const rootWarning = (id, others) => others ? ` Die Fotos und PDFs liegen bei diesem ersten Tag und verschwinden dann auch bei den ${others} anderen Tagen.` : '';
 $('#btnDelete').onclick = async () => {
   if (!editingId) return;
   const others = events.filter(x => x.series === editingId && x.id !== editingId).length;
-  if (!confirm((others ? 'Diesen Tag wirklich löschen?' : 'Diesen Termin wirklich löschen?') + rootWarning(editingId, others))) return;
+  if (!confirm((others ? 'Diesen Tag wirklich löschen?' : 'Diesen Termin wirklich löschen?') + rootWarning(editingId, others) + visitWarning(editingId))) return;
   try { await deleteEvents([editingId]); }
   catch (err) { $('#formError').textContent = 'Löschen hat nicht geklappt: ' + err.message; $('#formError').hidden = false; return; }
   $('#dlgEvent').close();
@@ -832,7 +834,7 @@ $('#btnDetailDelete').onclick = async () => {
     $('#dlgDetail').close(); $('#dlgDelete').showModal();
     return;
   }
-  if (!confirm(`Diesen Termin wirklich löschen?\n${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}`)) return;
+  if (!confirm(`Diesen Termin wirklich löschen?\n${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}` + visitWarning(ev.id))) return;
   try { await deleteEvents([ev.id]); $('#dlgDetail').close(); }
   catch (err) { alert('Löschen hat nicht geklappt: ' + err.message); }
 };
@@ -1283,7 +1285,7 @@ function calcTotals(c) {
 const kRow = ([label, sub, v]) => `<div class="k-row"><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><b>${eur(v)}</b></div>`;
 // Besichtigung: nur der Preis für den Kunden, kein Gewinn und keine Kosten
 const priceOnly = ev => ev?.type === 'besichtigung';
-function calcHtml(c, saved, onlyPrice) {
+function calcHtml(c, saved, onlyPrice, offerBtn = '') {
   const t = calcTotals(c);
   const pct = t.net > 0 ? Math.round(t.profit / t.net * 100) : 0;
   const costPct = t.net > 0 ? Math.min(100, Math.max(0, Math.round(t.costSum / t.net * 100))) : 100;
@@ -1306,25 +1308,42 @@ function calcHtml(c, saved, onlyPrice) {
       <div class="k-sum big"><span>Kosten gesamt</span><span>${eur(t.costSum)}</span></div></section>`}
     ${onlyPrice && saved ? `<button type="button" class="price-btn" id="btnShowPrice"><span>${c.agreedNet > 0 ? 'Pauschalpreis' : 'Gesamtpreis'}</span>${eur(t.gross)}<small>inkl. 20 % MwSt · zum Herzeigen antippen</small></button>` : ''}
     <div class="calc-actions">${onlyPrice ? '<button type="button" class="primary" id="btnWizard">🧮 Schritt für Schritt kalkulieren</button>' : ''}
-      ${saved ? '<button type="button" class="offer-btn" id="btnOffer">📄 Angebot erstellen</button>' : ''}
+      ${offerBtn}
       <button type="button" class="${onlyPrice ? '' : 'primary'}" id="btnCalcEdit">✏️ ${onlyPrice ? 'Alle Werte bearbeiten' : 'Kalkulation anpassen'}</button></div>
     <div class="d-foot">${saved ? `Kalkulation gespeichert von ${esc(saved.updatedBy || '')}, ${esc(new Date(saved.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}`
       : 'Vorschlag aus Termin und Standardsätzen, noch nicht gespeichert.'}</div>`;
 }
-let calcEvent = null, calcSaved = null;
+let calcEvent = null, calcSaved = null, calcBase = null, calcBaseFrom = '';
+// Kalkulation, die gerade gilt: eigene, sonst die der Besichtigung bzw. des ersten Tags
+const calcNow = () => calcSaved || calcBase;
+const getOffer = async id => (await api('GET', `/api/events/${encodeURIComponent(id)}/offer`)).offer;
+// Woher Kalkulation und Angebot eines Folgetermins kommen: Besichtigung, sonst erster Tag einer Serie
+const parentIds = ev => [ev.fromVisit, ev.series && ev.series !== ev.id ? ev.series : null].filter(Boolean);
 async function renderCalcBox(ev) {
   const box = $('#calcBox'); if (!box) return;
   try {
-    const [r, saved] = await Promise.all([getRates(), getCalc(ev.id)]);
+    const [r, saved, own] = await Promise.all([getRates(), getCalc(ev.id), getOffer(ev.id).catch(() => null)]);
+    // Folgetermin ohne eigene Kalkulation bzw. ohne eigenes Angebot: die der Besichtigung (oder des ersten Tags) nehmen
+    let base = null, baseFrom = '', parentOffer = null, parentId = null;
+    for (const pid of parentIds(ev)) {
+      const label = pid === ev.fromVisit ? 'aus der Besichtigung' : 'vom ersten Tag';
+      if (!saved && !base) { const pc = await getCalc(pid).catch(() => null); if (pc) { base = pc; baseFrom = label; } }
+      if (!own && !parentOffer) { const po = await getOffer(pid).catch(() => null); if (po) { parentOffer = po; parentId = pid; } }
+    }
     if (detailId !== ev.id) return;
-    calcEvent = ev; calcSaved = saved;
-    const c = { ...calcDefaults(ev, r), ...(saved || {}) };
+    calcEvent = ev; calcSaved = saved; calcBase = base; calcBaseFrom = baseFrom;
+    const cur = saved || base;
+    const c = { ...calcDefaults(ev, r), ...(cur || {}) };
     const empty = !Object.values(r).some(v => num(v));
     const only = priceOnly(ev);
-    const sum = !saved ? '(Vorschlag)' : only ? `· Gesamtpreis ${eur(calcTotals(c).gross)}` : `· Gewinn ${eur(calcTotals(c).profit)}`;
-    box.innerHTML = `<details class="calc" ${saved ? 'open' : ''}><summary>💶 Kalkulation ${sum}</summary>
+    const sum = !cur ? '(Vorschlag)' : (only ? `· Gesamtpreis ${eur(calcTotals(c).gross)}` : `· Gewinn ${eur(calcTotals(c).profit)}`) + (base ? ` (${baseFrom})` : '');
+    const offerBtn = own ? `<button type="button" class="offer-btn" id="btnOffer">📄 Angebot ${esc(own.no)} öffnen</button>`
+      : parentOffer ? `<button type="button" class="offer-btn" id="btnOffer" data-parent="${esc(parentId)}">📄 Angebot ${esc(parentOffer.no)} ${parentId === ev.fromVisit ? 'der Besichtigung' : 'vom ersten Tag'} öffnen</button>`
+      : cur ? '<button type="button" class="offer-btn" id="btnOffer">📄 Angebot erstellen</button>' : '';
+    box.innerHTML = `<details class="calc" ${cur ? 'open' : ''}><summary>💶 Kalkulation ${sum}</summary>
       ${empty ? '<p class="hint">Tipp: Trag zuerst unter ⚙︎ → „Kalkulation: Standardsätze“ eure Sätze ein, dann rechnet die App alles vor.</p>' : ''}
-      ${calcHtml(c, saved, only)}</details>`;
+      ${base ? `<p class="hint">Diese Kalkulation kommt ${baseFrom}. Passt du sie hier an, bekommt dieser Termin eine eigene.</p>` : ''}
+      ${calcHtml(c, cur, only, offerBtn)}</details>`;
   } catch (err) { box.innerHTML = ''; }
 }
 // Bearbeiten
@@ -1359,7 +1378,7 @@ function updateCalcLive() {
 }
 async function openCalcEdit() {
   const ev = calcEvent; if (!ev) return;
-  const c = { ...calcDefaults(ev, await getRates()), ...(calcSaved || {}) };
+  const c = { ...calcDefaults(ev, await getRates()), ...(calcNow() || {}) };
   $('#calcFor').textContent = `${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}`;
   $('#calcSell').innerHTML = CALC_SELL.map(d => calcInput(d, c[d[0]])).join('');
   $('#calcCost').innerHTML = CALC_COST.map(d => calcInput(d, c[d[0]])).join('');
@@ -1384,7 +1403,7 @@ $('#btnCalcReset').onclick = async () => {
 $('#formCalc').addEventListener('submit', async e => {
   e.preventDefault();
   // Entladeadresse kommt nur aus dem Assistenten und darf hier nicht verloren gehen
-  const keep = {}; for (const k of ['toAddress', 'toFloor', 'toLift']) if (calcSaved?.[k]) keep[k] = calcSaved[k];
+  const keep = {}; for (const k of ['toAddress', 'toFloor', 'toLift']) if (calcNow()?.[k]) keep[k] = calcNow()[k];
   try { await putCalc(calcEvent.id, { ...readCalcForm(), ...keep }); $('#dlgCalc').close(); backToDetail(); }
   catch (err) { $('#calcError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#calcError').hidden = false; }
 });
@@ -1526,7 +1545,7 @@ $('#wzBack').onclick = () => { wizardApplyInput(); gotoStep(-1); };
 $('#wzClose').onclick = () => { $('#dlgWizard').close(); openDetail(wz.ev.id); };
 $('#detailBody').addEventListener('click', e => {
   if (e.target.closest('#btnWizard')) openWizard();
-  if (e.target.closest('#btnShowPrice')) { $('#dlgDetail').close(); showCustomerPrice(calcEvent, { ...calcDefaults(calcEvent, calcRates || {}), ...(calcSaved || {}) }); }
+  if (e.target.closest('#btnShowPrice')) { $('#dlgDetail').close(); showCustomerPrice(calcEvent, { ...calcDefaults(calcEvent, calcRates || {}), ...(calcNow() || {}) }); }
 });
 
 /* ---------- Angebot als PDF (nur Admins) ---------- */
@@ -1621,11 +1640,14 @@ function updateOfferLive() {
   $('#offerLive').innerHTML = `<div class="k-sum"><span>Netto</span><span>${eur(o.net)}</span></div><div class="k-sum k-mut"><span>+ 20 % MwSt</span><span>${eur(o.net * VAT)}</span></div>
     <div class="k-sum big"><span>${o.pauschal ? 'Pauschalpreis' : 'Gesamtpreis'}</span><span>${eur(o.net * (1 + VAT))}</span></div>`;
 }
-async function openOffer() {
-  const ev = calcEvent; if (!ev) return;
+let offerReturnId = null;
+async function openOffer(parentId) {
+  // Angebot der Besichtigung: dort öffnen und speichern, damit es nur eine Fassung mit einer Nummer gibt
+  const ev = parentId ? events.find(x => x.id === parentId) : calcEvent; if (!ev) return;
+  offerReturnId = calcEvent?.id || ev.id;
   try {
-    const [r, co, saved] = await Promise.all([getRates(), getCompany(), api('GET', `/api/events/${encodeURIComponent(ev.id)}/offer`).then(x => x.offer)]);
-    offerEv = ev; offerCalc = { ...calcDefaults(ev, r), ...(calcSaved || {}) }; offerSaved = saved;
+    const [r, co, saved, pc] = await Promise.all([getRates(), getCompany(), getOffer(ev.id), parentId ? getCalc(ev.id) : Promise.resolve(calcNow())]);
+    offerEv = ev; offerCalc = { ...calcDefaults(ev, r), ...(pc || {}) }; offerSaved = saved;
     const o = saved || offerDefaults(ev, offerCalc, co);
     const f = $('#formOffer');
     for (const k of ['subject', 'customer', 'addressLines', 'salutation', 'intro', 'closing', 'jobMode', 'jobFrom', 'jobTo', 'jobTime']) f[k].value = o[k] || '';
@@ -1789,7 +1811,7 @@ $('#btnOfferShare').onclick = async () => {
   try { const file = await offerPdfFile(); await navigator.share({ files: [file], title: file.name }); }
   catch (err) { if (err.name !== 'AbortError') offerFail(err); }
 };
-$('#btnOfferCancel').onclick = () => { $('#dlgOffer').close(); if (offerEv) openDetail(offerEv.id); };
+$('#btnOfferCancel').onclick = () => { $('#dlgOffer').close(); if (offerReturnId) openDetail(offerReturnId); };
 $('#btnAddItem').onclick = () => { $('#offerItems').insertAdjacentHTML('beforeend', offerItemRow()); $('#offerItems .offer-row:last-child .oi-text').focus(); };
 $('#offerItems').addEventListener('click', e => { if (e.target.closest('.sub-del')) { e.target.closest('.offer-row').remove(); updateOfferLive(); } });
 $('#formOffer').addEventListener('input', updateOfferLive);
@@ -1809,7 +1831,7 @@ $('#formOffer').pauschal.addEventListener('change', e => {
   updateOfferLive();
 });
 $('#formOffer').addEventListener('submit', e => e.preventDefault());
-$('#detailBody').addEventListener('click', e => { if (e.target.closest('#btnOffer')) openOffer(); });
+$('#detailBody').addEventListener('click', e => { const b = e.target.closest('#btnOffer'); if (b) openOffer(b.dataset.parent); });
 // Firmendaten
 $('#btnCompany').onclick = async () => {
   company = null;
