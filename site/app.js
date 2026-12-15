@@ -110,6 +110,7 @@ async function api(method, url, body, raw, extra = {}) {
 const cacheData = () => store.set('cache', { events, people: settings.people });
 async function loadAll() {
   const [u, e] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/events')]);
+  if (me?.role === 'admin') api('GET', '/api/retention').then(r => { retentionLive = r.live; }).catch(() => {});
   users = u.users;
   settings.people = users.filter(x => x.active).map(x => x.name);
   settings.me = me.name;
@@ -348,9 +349,10 @@ async function deleteEvents(ids) {
 const visitWarning = id => { const n = events.filter(x => x.fromVisit === id).length;
   return n ? `\n\nAchtung: Zu dieser Besichtigung gibt es ${n === 1 ? 'einen Folgetermin' : n + ' Folgetermine'}. Fotos, Videos, PDFs, Kalkulation und Angebot der Besichtigung sind dann auch dort weg.` : ''; };
 // Einziger Auftrag zu einer Besichtigung: deren Fotos und Videos gehen beim Löschen mit
+let retentionLive = false;
 const followWarning = id => { const ev = events.find(x => x.id === id);
-  if (!ev?.fromVisit || !['uebersiedlung', 'raeumung'].includes(ev.type)) return '';
-  const others = events.filter(x => x.fromVisit === ev.fromVisit && x.id !== id && ['uebersiedlung', 'raeumung'].includes(x.type) && x.series !== id).length;
+  if (!retentionLive || !ev?.fromVisit || !['uebersiedlung', 'raeumung'].includes(ev.type)) return '';
+  const others = events.filter(x => x.fromVisit === ev.fromVisit && x.id !== id && ['uebersiedlung', 'raeumung'].includes(x.type)).length;
   return others ? '' : '\n\nHinweis: Das ist der einzige Auftrag zu dieser Besichtigung. Fotos und Videos der Besichtigung werden dann ebenfalls gelöscht.'; };
 const rootWarning = (id, others) => others ? ` Die Fotos und PDFs liegen bei diesem ersten Tag und verschwinden dann auch bei den ${others} anderen Tagen.` : '';
 $('#btnDelete').onclick = async () => {
@@ -456,6 +458,7 @@ $('#dlgPhoto').addEventListener('touchend', e => {
 });
 // Wann werden diese Fotos/Videos automatisch gelöscht?
 function keepHint(list, what) {
+  if (!list.length || list.some(x => !('deleteAt' in x))) return ''; // Probebetrieb: nichts ankündigen
   const ds = list.map(x => x.deleteAt);
   if (ds.some(d => d == null)) return list.length ? `<div class="keep-hint">${what} bleiben gespeichert, solange der Folgetermin reserviert ist.</div>` : '';
   const d = Math.min(...ds);
@@ -472,7 +475,7 @@ $('#detailBody').addEventListener('click', async e => {
 async function renderRetention() {
   const box = $('#retentionBox'); box.hidden = me?.role !== 'admin'; if (box.hidden) return;
   try {
-    const r = await api('GET', '/api/retention');
+    const r = await api('GET', '/api/retention'); retentionLive = r.live;
     const due = `${r.due.photos} Fotos und ${r.due.videos} Videos`;
     $('#retentionInfo').innerHTML = r.live ? `<b>Eingeschaltet.</b> Derzeit fällig: ${due}.` : `<b>Probebetrieb:</b> Es wird noch nichts gelöscht. Würde jetzt gelöscht: ${due}.`;
     $('#btnRetention').textContent = r.live ? 'Automatisches Löschen ausschalten' : 'Automatisches Löschen einschalten';
@@ -849,7 +852,7 @@ copyForm.addEventListener('submit', async e => {
         events[events.findIndex(x => x.id === root)] = saved;
       }
     }
-    const skip = ['id', 'created', 'createdBy', 'updated', 'updatedBy', 'photos', 'files', 'videos'];
+    const skip = ['id', 'created', 'createdBy', 'updated', 'updatedBy', 'photos', 'files', 'videos', 'noOrder'];
     const base = Object.fromEntries(Object.entries(src).filter(([k]) => !skip.includes(k)));
     for (const date of list) {
       const id = newId();

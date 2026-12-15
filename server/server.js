@@ -120,6 +120,7 @@ function cleanEvent(id, ev, user, old) {
   out.id = id;
   out.files = filesOf(id).length;
   out.videos = videosOf(id).length;
+  if (old?.noOrder) out.noOrder = old.noOrder; else delete out.noOrder; // setzt nur der Server
   out.created = old?.created || out.created || now();
   out.createdBy = old?.createdBy || user.name;
   out.updated = now();
@@ -280,7 +281,7 @@ async function handle(req, res) {
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/photos$/))) {
     const eventId = r[1];
     if (!canUseData(eventId, me)) fail(404, 'Termin nicht gefunden');
-    if (m === 'GET') return send(res, 200, { photos: Object.values(db.photos).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created).map(x => ({ ...x, deleteAt: deleteAt(x, 'photo') })) });
+    if (m === 'GET') return send(res, 200, { photos: Object.values(db.photos).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created).map(x => db.retention.live ? { ...x, deleteAt: deleteAt(x, 'photo') } : x) });
     if (m === 'POST') {
       const buf = await readBody(req, 8 * 1024 * 1024);
       if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) fail(400, 'Nur JPEG-Fotos');
@@ -323,7 +324,7 @@ async function handle(req, res) {
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/videos$/))) {
     const eventId = r[1];
     if (!canUseData(eventId, me)) fail(404, 'Termin nicht gefunden');
-    if (m === 'GET') return send(res, 200, { videos: videosOf(eventId).map(x => ({ ...x, deleteAt: deleteAt(x, 'video') })) });
+    if (m === 'GET') return send(res, 200, { videos: videosOf(eventId).map(x => db.retention.live ? { ...x, deleteAt: deleteAt(x, 'video') } : x) });
     if (m === 'POST') { // Hochladen beginnen
       cleanupVideoUploads();
       const b = await readJson(req);
@@ -544,8 +545,9 @@ function deleteAt(item, kind) {
   if (!ev || !dayEnd(ev.date)) return null; // unbekannt: nie anfassen
   const byAge = owner => { const ld = lastDay(owner); return ld ? Math.max(item.created + KEEP[kind], ld) : null; };
   if (ev.type === 'besichtigung') {
-    if (ev.noOrder) return now();
     const fu = followUps(ev.id);
+    // „Kein Auftrag“ gilt nur für Fotos/Videos von davor und nur, solange kein Auftrag kam
+    if (ev.noOrder && !fu.length && item.created <= ev.noOrder) return now();
     if (!fu.length) {
       // Ein anderer, noch kommender Termin aus der Besichtigung (z. B. Angebot schreiben): abwarten
       const later = Object.values(db.events).filter(e => e.fromVisit === ev.id).map(e => dayEnd(e.date)).filter(Boolean);
