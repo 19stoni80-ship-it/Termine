@@ -1061,7 +1061,7 @@ document.querySelectorAll('input[type=password]').forEach(inp => {
 const VAT = 0.2;
 const RATE_FIELDS = {
   sell: [['rateSell', 'Arbeitsstunde pro Mitarbeiter', '€/Std.'], ['truckSell', 'LKW pro Tag', '€'], ['kmSell', 'Kilometer', '€/km'],
-    ['hvSell', 'Halteverbot (Pauschale)', '€'], ['surchargeSell', 'Zuschlag Tragen ohne Lift ab 2. Stock', '€'], ['disposalSell', 'Entsorgung pro Tonne', '€/t']],
+    ['hvSell', 'Halteverbot (Pauschale)', '€'], ['surchargeRate', 'Zuschlag Tragen ohne Lift ab 1. Stock, pro Mitarbeiter und Stunde', '€/Std.'], ['disposalSell', 'Entsorgung pro Tonne', '€/t']],
   cost: [['rateCost', 'Lohn pro Stunde (mit Nebenkosten)', '€/Std.'], ['truckCost', 'LKW und Sprit pro Tag', '€'],
     ['hvCost', 'Halteverbot-Gebühr', '€'], ['disposalCost', 'Deponie pro Tonne', '€/t']],
 };
@@ -1083,11 +1083,13 @@ const TRUCK_TYPES = ['uebersiedlung', 'transport', 'raeumung', 'punsch', 'wahlpl
 function calcDefaults(ev, r) {
   const hours = Math.max(0, (toMin(ev.end) - toMin(ev.start)) / 60);
   const hv = ev.type === 'hv' || [ev.noParking, ev.fromNoParking, ev.toNoParking].includes('Ja');
-  const heavy = [accessShort(ev.floor, ev.lift), accessShort(ev.fromFloor, ev.fromLift), accessShort(ev.toFloor, ev.toLift)].filter(x => x.endsWith('⚠️')).length;
+  // Zuschlag Tragen: irgendeine Adresse ab dem 1. Stock ohne (großen) Lift
+  const noBigLift = l => l === 'Nein' || (l || '').startsWith('Ja, aber klein');
+  const carry = [[ev.floor, ev.lift], [ev.fromFloor, ev.fromLift], [ev.toFloor, ev.toLift]].some(([f, l]) => f && floorLevel(f) >= 1 && noBigLift(l));
   return {
     workers: staff(ev).length || 1, hours: Math.round(hours * 100) / 100, rateSell: num(r.rateSell),
     truckCount: TRUCK_TYPES.includes(ev.type) ? 1 : 0, truckSell: num(r.truckSell), km: 0, kmSell: num(r.kmSell),
-    hvSell: hv ? num(r.hvSell) : 0, surchargeSell: heavy * num(r.surchargeSell), materialSell: 0,
+    hvSell: hv ? num(r.hvSell) : 0, surchargeRate: carry ? num(r.surchargeRate) : 0, materialSell: 0,
     disposalM3: 0, disposalSell: num(r.disposalSell), extraSell: 0, agreedNet: 0,
     rateCost: num(r.rateCost), truckCost: num(r.truckCost), hvCost: hv ? num(r.hvCost) : 0, disposalCost: num(r.disposalCost),
     otherCost: 0, subs: [],
@@ -1099,7 +1101,7 @@ function calcTotals(c) {
     ['LKW', `${c.truckCount} × ${eur(c.truckSell)}`, c.truckCount * c.truckSell],
     ['Fahrt', `${c.km} km × ${eur(c.kmSell)}`, c.km * c.kmSell],
     ['Halteverbot', '', c.hvSell],
-    ['Zuschlag Tragen', 'ohne Lift ab 2. Stock', c.surchargeSell],
+    ['Zuschlag Tragen ohne Lift', `${c.workers} Mitarbeiter × ${String(c.hours).replace('.', ',')} Std. × ${eur(c.surchargeRate)}`, c.workers * c.hours * c.surchargeRate],
     ['Material', 'Kartons, Folie usw.', c.materialSell],
     ['Entsorgung', `${String(c.disposalM3).replace('.', ',')} t × ${eur(c.disposalSell)}`, c.disposalM3 * c.disposalSell],
     ['Sonstiges', '', c.extraSell],
@@ -1164,7 +1166,7 @@ async function renderCalcBox(ev) {
 // Bearbeiten
 const CALC_SELL = [['workers', 'Mitarbeiter', ''], ['hours', 'Stunden', 'Std.'], ['rateSell', 'Stundensatz pro Mitarbeiter', '€'],
   ['truckCount', 'Anzahl LKW', ''], ['truckSell', 'LKW pro Tag', '€'], ['km', 'Kilometer', 'km'], ['kmSell', 'pro km', '€'],
-  ['hvSell', 'Halteverbot', '€'], ['surchargeSell', 'Zuschlag Tragen', '€'], ['materialSell', 'Material', '€'],
+  ['hvSell', 'Halteverbot', '€'], ['surchargeRate', 'Zuschlag Tragen ohne Lift pro Std.', '€'], ['materialSell', 'Material', '€'],
   ['disposalM3', 'Entsorgung Menge', 't'], ['disposalSell', 'Entsorgung pro Tonne', '€/t'], ['extraSell', 'Sonstiges', '€'],
   ['agreedNet', 'Vereinbarter Preis netto (leer = berechnet)', '€', true]];
 const CALC_COST = [['rateCost', 'Lohn pro Stunde', '€'], ['truckCost', 'LKW und Sprit pro LKW', '€'], ['hvCost', 'Halteverbot-Gebühr', '€'],
