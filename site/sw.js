@@ -1,5 +1,5 @@
-const CACHE = 'termine-v29';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'pdf.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'logo-header.png', 'favicon.png'];
+const CACHE = 'termine-v30';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'pdf.js', 'qr.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'logo-header.png', 'favicon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
   self.skipWaiting();

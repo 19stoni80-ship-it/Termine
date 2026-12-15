@@ -1927,6 +1927,7 @@ $('#btnCompanyCancel').onclick = () => $('#dlgCompany').close();
 $('#formCompany').addEventListener('submit', async e => {
   e.preventDefault();
   const co = {}; for (const el of e.target.querySelectorAll('[name]')) co[el.name] = el.value.trim();
+  if (co.iban && !QR.ibanOk(co.iban)) { $('#companyError').textContent = 'Die IBAN stimmt nicht (Prüfziffer falsch). Bitte genau prüfen, an diese IBAN geht das Geld.'; $('#companyError').hidden = false; return; }
   try { company = (await api('PUT', '/api/company', co)).company; $('#dlgCompany').close(); }
   catch (err) { $('#companyError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#companyError').hidden = false; }
 });
@@ -2036,7 +2037,7 @@ function fillInvoice(inv, co) {
     : inv.paidAt ? `Bezahlt am ${dAt(inv.paidAt)}.` : inv.no ? 'Ausgestellt, noch nicht bezahlt. Ausgestellte Rechnungen können nicht mehr geändert werden, nur storniert.' : '';
   const st2 = st || (inv.mixed ? 'Aus mehreren Kalkulationen zusammengestellt (Besichtigung bzw. einzelne Tage). Bitte die Beträge prüfen, damit nichts doppelt oder gar nicht verrechnet wird.' : '');
   $('#invState').textContent = st2; $('#invState').hidden = !st2;
-  const cw = withDefaults(co); $('#invNoCompany').hidden = !draft || !!(cw.uid && cw.iban && cw.street && cw.city);
+  const cw = withDefaults(co); $('#invNoCompany').hidden = !draft || !!(cw.uid && QR.ibanOk(cw.iban) && cw.street && cw.city);
   $('#btnInvDelete').hidden = !draft || !inv.id;
   for (const b of ['#btnInvPreview', '#btnInvSave', '#btnInvIssue']) $(b).hidden = !draft;
   $('#btnInvPdf').hidden = draft;
@@ -2143,8 +2144,25 @@ async function buildInvoicePdf(inv, coRaw) {
   const pay = storno ? 'Der Betrag wird mit der stornierten Rechnung verrechnet bzw. rückerstattet.'
     : `${inv.payDays ? `Bitte überweisen Sie den Rechnungsbetrag bis ${due.toLocaleDateString('de-AT')} ohne Abzug` : 'Der Rechnungsbetrag ist sofort ohne Abzug fällig'}${acct ? ` auf unser Konto ${acct}` : ''}. Bitte geben Sie als Verwendungszweck die Rechnungsnummer ${inv.no || ''} an.`;
   const text = [pay, storno ? '' : inv.note].filter(Boolean).join('\n\n');
-  const lines = d.wrap(text, R - L); need(lines.length * 14 + 40);
-  for (const s of lines) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
+  // Zahlen mit Code (EPC-QR): nur Rechnungen mit gültiger IBAN; in der Vorschau als Muster
+  const QS = 82, withQr = !storno && t.grossC > 0 && t.grossC <= 99999999999 && window.QR && QR.ibanOk(co.iban);
+  const tw = withQr ? R - L - QS - 24 : R - L;
+  const lines = d.wrap(text, tw);
+  if (withQr) {
+    need(Math.max(lines.length * 14, QS + 30) + 40);
+    const q = QR.encode(QR.epcText({ name: co.name, iban: co.iban, bic: co.bic, cents: t.grossC, text: draft ? 'MUSTER Test' : `Rechnung ${inv.no}` }));
+    const m = QS / (q.size + 8), qx = R - QS, qy = y - 10;
+    d.rect(qx, qy, QS, QS, '#ffffff');
+    for (let r = 0; r < q.size; r++) for (let c = 0; c < q.size; c++) if (q.modules[r][c]) d.rect(qx + (c + 4) * m, qy + (r + 4) * m, m + 0.05, m + 0.05, '#000000');
+    d.text(qx + QS / 2, qy + QS + 9, draft ? 'MUSTER – nur zum Testen' : 'Zahlen mit Code', { size: 8, font: 'F2', color: draft ? '#b84a4a' : grey, align: 'center' });
+    d.text(qx + QS / 2, qy + QS + 19, 'mit der Banking-App scannen', { size: 7, color: grey, align: 'center' });
+    const y0 = y;
+    for (const s of lines) { d.text(L, y, s, { size: 10 }); y += 14; }
+    y = Math.max(y, y0 + QS + 22);
+  } else {
+    need(lines.length * 14 + 40);
+    for (const s of lines) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
+  }
   y += 18;
   d.text(L, y, 'Mit freundlichen Grüßen', { size: 10 }); y += 16;
   d.text(L, y, co.name, { font: 'F2', size: 10 });

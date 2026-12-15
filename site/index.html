@@ -307,7 +307,7 @@
     <h3 id="invTitle">Rechnung erstellen</h3>
     <p class="hint" id="invFor"></p>
     <p class="d-warn" id="invState" hidden></p>
-    <p class="hint warn" id="invNoCompany" hidden>Vor dem Ausstellen fehlen noch Angaben in den Firmendaten (UID-Nummer, Bankverbindung). <button type="button" id="btnInvCompany">Firmendaten öffnen</button></p>
+    <p class="hint warn" id="invNoCompany" hidden>Vor dem Ausstellen fehlen noch Angaben in den Firmendaten (UID-Nummer, gültige IBAN für den Zahlungs-Code). <button type="button" id="btnInvCompany">Firmendaten öffnen</button></p>
     <fieldset id="invFields" class="plain">
       <label>Betreff<input type="text" name="subject" maxlength="200"></label>
       <label>Kunde<input type="text" name="customer" maxlength="200"></label>
@@ -429,6 +429,7 @@
 </div>
 
 <script src="pdf.js"></script>
+<script src="qr.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
