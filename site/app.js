@@ -1556,7 +1556,8 @@ async function getHeaderJpeg() {
   return (headJpeg = { bytes, w: cv.width, h: cv.height });
 }
 const eurPdf = v => eur(v).replace(/\s/g, ' ');
-async function buildOfferPdf(o, coRaw, ev, c) {
+async function buildOfferPdf(o, coRaw, ev, c, tight = false) {
+  const G = tight ? { top: 14, subj: 22, intro: 3, places: 6, head: 20, item: 2, total: 44, greet: 12 } : { top: 24, subj: 26, intro: 8, places: 12, head: 24, item: 5, total: 56, greet: 18 };
   const co = withDefaults(coRaw);
   const d = new SimplePdf(), k = d.W / 789, L = 57 * k, R = 732 * k, green = '#73a04b', grey = '#5b6670', dark = '#1b1f24';
   const footer = () => {
@@ -1584,11 +1585,11 @@ async function buildOfferPdf(o, coRaw, ev, c) {
   const date = new Date(o.updated || Date.now()), valid = new Date(date.getTime() + (o.validDays || 14) * 864e5);
   const meta = [['Angebot Nr.', o.no || '–'], ['Datum', date.toLocaleDateString('de-AT')], ['Gültig bis', valid.toLocaleDateString('de-AT')]];
   meta.forEach(([key, v], i) => { d.text(R - 95, 222 + i * 14, key, { size: 9, color: grey }); d.text(R, 222 + i * 14, v, { font: 'F2', size: 9, align: 'right' }); });
-  y = Math.max(y, 262) + 24;
-  d.text(L, y, o.subject || 'Angebot', { font: 'F2', size: 16 }); y += 26;
+  y = Math.max(y, 262) + G.top;
+  d.text(L, y, o.subject || 'Angebot', { font: 'F2', size: 16 }); y += G.subj;
   if (o.salutation) { d.text(L, y, o.salutation, { size: 10 }); y += 18; }
   for (const s of d.wrap(o.intro, R - L)) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
-  y += 8;
+  y += G.intro;
   // Einsatzorte
   const places = [['Beladeadresse', ev.fromAddress || ev.address, plainAccess(ev.fromFloor || ev.floor, ev.fromLift || ev.lift)],
     ['Entladeadresse', ev.toAddress || c.toAddress, plainAccess(ev.toFloor || c.toFloor, ev.toLift || c.toLift)], ...jobPlaces(o)].filter(x => x[1]);
@@ -1597,20 +1598,20 @@ async function buildOfferPdf(o, coRaw, ev, c) {
     need(lines.length * 13 + 3); d.text(L, y, k, { size: 9, color: grey });
     lines.forEach((s, i) => d.text(L + 110, y + i * 13, s, { size: 10 })); y += lines.length * 13 + 3;
   }
-  y += 12;
+  y += G.places;
   // Leistungen
   need(40);
   d.rect(L, y - 12, R - L, 20, '#eef2f5');
   d.text(L + 8, y + 2, o.pauschal ? 'Im Pauschalpreis enthalten' : 'Leistungen', { font: 'F2', size: 10 });
   if (o.showItems) d.text(R - 8, y + 2, 'Betrag netto', { font: 'F2', size: 10, align: 'right' });
-  y += 24;
+  y += G.head;
   for (const it of o.items || []) {
     const lines = d.wrap(it.text, R - L - (o.showItems ? 120 : 30));
     need(lines.length * 13 + 6);
     d.text(L + 8, y, '•', { size: 10, color: green });
     lines.forEach((s, i) => d.text(L + 20, y + i * 13, s, { size: 10 }));
     if (o.showItems) d.text(R - 8, y, eurPdf(it.price), { size: 10, align: 'right' });
-    y += lines.length * 13 + 5;
+    y += lines.length * 13 + G.item;
   }
   y += 6; need(90);
   d.line(L, y, R, y); y += 16;
@@ -1620,14 +1621,14 @@ async function buildOfferPdf(o, coRaw, ev, c) {
   d.rect(R - 250, y - 4, 250, 34, green);
   d.text(R - 240, y + 17, o.pauschal ? 'Pauschalpreis inkl. MwSt' : 'Gesamtpreis inkl. MwSt', { font: 'F2', size: 11, color: '#ffffff' });
   d.text(R - 10, y + 18, eurPdf(o.net * (1 + VAT)), { font: 'F2', size: 15, color: '#ffffff', align: 'right' });
-  y += 56;
-  const closing = d.wrap(o.closing, R - L); need(closing.length * 14 + 60); // Schluss und Gruß zusammenhalten
+  y += G.total;
+  const closing = d.wrap(o.closing, R - L); need(closing.length * 14 + 16 + G.greet); // Schluss und Gruß zusammenhalten
   for (const s of closing) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
-  y += 18; need(40);
+  y += G.greet;
   d.text(L, y, 'Mit freundlichen Grüßen', { size: 10 }); y += 16;
   if (co.name) d.text(L, y, co.name, { font: 'F2', size: 10 });
   footer();
-  return d.bytes();
+  return { bytes: d.bytes(), pages: d.pages.length };
 }
 async function offerPdfFile() {
   const o = readOffer();
@@ -1639,7 +1640,11 @@ async function offerPdfFile() {
   // Erst speichern, damit das Angebot seine fortlaufende Nummer bekommt
   offerSaved = (await api('PUT', `/api/events/${encodeURIComponent(offerEv.id)}/offer`, o)).offer;
   $('#offerTitle').textContent = `Angebot ${offerSaved.no}`;
-  const bytes = await buildOfferPdf(offerSaved, await getCompany(), offerEv, offerCalc);
+  const co = await getCompany();
+  let pdf = await buildOfferPdf(offerSaved, co, offerEv, offerCalc);
+  // Passt es knapp nicht auf eine Seite, mit engeren Abständen noch einmal versuchen
+  if (pdf.pages > 1) { const t = await buildOfferPdf(offerSaved, co, offerEv, offerCalc, true); if (t.pages < pdf.pages) pdf = t; }
+  const bytes = pdf.bytes;
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]/g, '').trim();
   return new File([bytes], `Angebot ${offerSaved.no} ${safe(offerSaved.customer)}.pdf`.replace(/\s+/g, ' ').trim(), { type: 'application/pdf' });
 }
