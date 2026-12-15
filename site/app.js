@@ -1970,12 +1970,19 @@ function serviceDateOf(ev) {
 // Vorschlag aus dem Angebot (eigenes oder der Besichtigung), sonst aus der Kalkulation
 async function invoiceDefaults(ev) {
   const [r, own, co] = await Promise.all([getRates(), getOffer(ev.id).catch(() => null), getCompany()]);
-  let o = own;
-  for (const pid of parentIds(ev)) if (!o) o = await getOffer(pid).catch(() => null);
-  // Kalkulationen aller Tage des Auftrags; Tage ohne eigene nutzen die des ersten Tags (nur einmal zählen)
   const days = seriesIds(ev).map(id => events.find(x => x.id === id)).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
-  const calcs = (await Promise.all(days.map(async d => [d, await getCalc(d.id).catch(() => null)]))).filter(x => x[1]);
-  if (!calcs.length) for (const pid of parentIds(ev)) { const pc = await getCalc(pid).catch(() => null); if (pc) { calcs.push([ev, pc]); break; } }
+  // Angebot: eigener Tag, dann alle Tage des Auftrags, dann Besichtigung
+  let o = own;
+  for (const d of days) if (!o && d.id !== ev.id) o = await getOffer(d.id).catch(() => null);
+  for (const d of [ev, ...days]) for (const pid of parentIds(d)) if (!o) o = await getOffer(pid).catch(() => null);
+  // Kalkulationen aller Tage; Tage ohne eigene nutzen die geerbte (Besichtigung), die zählt einmal
+  const own2 = await Promise.all(days.map(async d => [d, await getCalc(d.id).catch(() => null)]));
+  const calcs = own2.filter(x => x[1]);
+  if (own2.some(x => !x[1]) || !days.length) {
+    let inh = null;
+    for (const d of [ev, ...days]) for (const pid of parentIds(d)) if (!inh && !days.some(x => x.id === pid)) { const pc = await getCalc(pid).catch(() => null); if (pc) inh = [events.find(x => x.id === pid) || d, pc]; }
+    if (inh) calcs.unshift(inh);
+  }
   const typeName = ev.type === 'besichtigung' ? 'Besichtigung' : typeById(ev.type).name;
   let items = [];
   if (o) {
@@ -1990,7 +1997,7 @@ async function invoiceDefaults(ev) {
     subject: `Rechnung ${o?.subject ? o.subject.replace(/^Angebot\s*/i, '') : typeName}`.trim(),
     customer: o?.customer || ev.customer || '', addressLines: o?.addressLines || ev.fromAddress || ev.address || '', customerUid: '',
     serviceDate: ev.type === 'besichtigung' ? dAt(ev.date) : serviceDateOf(ev), items: items.length ? items : [{ text: '', price: 0 }],
-    taxRate: 20, payDays: 14, note: co.invoiceNote || INV_NOTE, offerNo: o?.no || '',
+    taxRate: 20, payDays: 14, note: co.invoiceNote || INV_NOTE, offerNo: o?.no || '', mixed: !o && calcs.length > 1,
   };
 }
 let invCur = null, invEv = null, invReturn = null;
@@ -2027,7 +2034,8 @@ function fillInvoice(inv, co) {
   const st = inv.kind === 'storno' ? `Stornorechnung zu Rechnung ${inv.refNo} vom ${dAt(inv.refDate)}.`
     : inv.cancelledBy ? `Diese Rechnung wurde mit ${inv.cancelledNo} storniert.`
     : inv.paidAt ? `Bezahlt am ${dAt(inv.paidAt)}.` : inv.no ? 'Ausgestellt, noch nicht bezahlt. Ausgestellte Rechnungen können nicht mehr geändert werden, nur storniert.' : '';
-  $('#invState').textContent = st; $('#invState').hidden = !st;
+  const st2 = st || (inv.mixed ? 'Aus mehreren Kalkulationen zusammengestellt (Besichtigung bzw. einzelne Tage). Bitte die Beträge prüfen, damit nichts doppelt oder gar nicht verrechnet wird.' : '');
+  $('#invState').textContent = st2; $('#invState').hidden = !st2;
   const cw = withDefaults(co); $('#invNoCompany').hidden = !draft || !!(cw.uid && cw.iban && cw.street && cw.city);
   $('#btnInvDelete').hidden = !draft || !inv.id;
   for (const b of ['#btnInvPreview', '#btnInvSave', '#btnInvIssue']) $(b).hidden = !draft;

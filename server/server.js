@@ -468,9 +468,10 @@ async function handle(req, res) {
         if (!ev) fail(404, 'Termin nicht gefunden');
         // Mehrtägiger Auftrag: genau eine Gesamtrechnung, sie hängt am ersten Tag
         const orderId = ev.series || eventId, rootId = db.events[orderId] ? orderId : eventId;
+        const body = cleanInvoice(await readJson(req)); // erst lesen, dann prüfen und anlegen (ohne Pause dazwischen)
         if (ev.series) checkOneInvoice(orderId);
         const id = newId();
-        db.invoices[id] = { id, eventId: rootId, orderId, status: 'entwurf', kind: 'rechnung', ...cleanInvoice(await readJson(req)),
+        db.invoices[id] = { id, eventId: rootId, orderId, status: 'entwurf', kind: 'rechnung', ...body,
           eventTitle: String(ev.customer || ev.title || '').slice(0, 200), eventDate: ev.date, created: now(), by: me.name };
         save(); return send(res, 200, { invoice: db.invoices[id] });
       }
