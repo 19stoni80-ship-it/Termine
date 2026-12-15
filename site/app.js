@@ -1070,7 +1070,14 @@ const getRates = async () => calcRates || (calcRates = (await api('GET', '/api/c
 const getCalc = async id => (await api('GET', `/api/events/${encodeURIComponent(id)}/calc`)).calc;
 const putCalc = (id, c) => { const { updated, updatedBy, ...v } = c; return api('PUT', `/api/events/${encodeURIComponent(id)}/calc`, v); };
 const eur = n => (Math.round((n || 0) * 100) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
-const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+// Zahl aus Eingabe: „1.500,50“, „1500,5“, „2.000“ und „1500.5“ werden richtig gelesen
+const num = v => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  let t = String(v ?? '').replace(/[\s€]/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  const n = parseFloat(t); return Number.isFinite(n) ? n : 0;
+};
 const TRUCK_TYPES = ['uebersiedlung', 'transport', 'raeumung', 'punsch', 'wahlplakat', 'hv'];
 // Vorschlag aus dem Termin und den Standardsätzen
 function calcDefaults(ev, r) {
