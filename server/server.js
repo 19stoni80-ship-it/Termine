@@ -238,6 +238,8 @@ async function handle(req, res) {
     if (db.events[id] && !canSee(db.events[id], me)) fail(404, 'Termin nicht gefunden');
     if (m === 'PUT') {
       const ev = cleanEvent(id, await readJson(req), me, db.events[id]);
+      // Reserviert/Fix dürfen nur Admins setzen bzw. bestätigen
+      if (!isAdmin) ev.status = db.events[id]?.status || '';
       if (!canSee(ev, me)) fail(403, 'Du kannst nur Termine speichern, bei denen du selbst eingeteilt bist.');
       db.events[id] = ev; save();
       return send(res, 200, { event: ev });
@@ -325,15 +327,16 @@ function assigned(ev, u) {
   const names = Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person];
   return names.some(n => nameKey(n) === nameKey(u.name));
 }
-const canSee = (ev, u) => u.role === 'admin' || assigned(ev, u);
+// Reservierte (noch nicht fixe) Termine sehen nur Admins
+const canSee = (ev, u) => u.role === 'admin' || (assigned(ev, u) && ev.status !== 'reserviert');
 // Fotos/PDFs: eigener Termin, oder Besichtigung bzw. erster Tag eines eigenen Termins.
 // Noch nicht gespeicherter (neuer) Termin: erlaubt, damit man beim Anlegen schon Fotos machen kann.
 function canUseData(eventId, u) {
   if (u.role === 'admin') return true;
   const ev = db.events[eventId];
   if (!ev) return true;
-  if (assigned(ev, u)) return true;
-  return Object.values(db.events).some(x => (x.fromVisit === eventId || x.series === eventId) && assigned(x, u));
+  if (canSee(ev, u)) return true;
+  return Object.values(db.events).some(x => (x.fromVisit === eventId || x.series === eventId) && canSee(x, u));
 }
 function filesOf(eventId) { return Object.values(db.files).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created); }
 function countFiles(eventId) { if (db.events[eventId]) db.events[eventId].files = filesOf(eventId).length; }

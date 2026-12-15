@@ -156,7 +156,7 @@ function refreshSelects() {
   const people = settings.people.map(p => [p, p]);
   const types = TYPES.map(t => [t.id, t.name]);
   fillSelect($('#filterPerson'), people, 'Alle Mitarbeiter');
-  fillSelect($('#filterType'), [['_reserviert', '? Nur reservierte'], ...types], 'Alle Terminarten');
+  fillSelect($('#filterType'), [...(me?.role === 'admin' ? [['_reserviert', '? Nur reservierte']] : []), ...types], 'Alle Terminarten');
   fillSelect($('#formEvent').type, types);
 }
 
@@ -259,6 +259,7 @@ function openForm(ev, preset = {}) {
     people: settings.me && settings.people.includes(settings.me) ? [settings.me] : [], ...preset };
   for (const k of ['type', 'date', 'start', 'end', 'note']) form[k].value = base[k] || '';
   form.status.value = base.status || '';
+  $('#formEvent .status-field').hidden = me?.role !== 'admin'; // Reserviert/Fix nur für Admins
   renderStaff(ev ? staff(ev) : base.people);
   form.querySelector('.extra').innerHTML = '';
   updateExtraFields();
@@ -508,7 +509,7 @@ async function openDetail(id) {
       <h3>${esc(eventTitle(ev))}</h3>
       <div class="d-when">📅 ${esc(fmtLong(parseDate(ev.date)))}<br>🕒 ${esc(ev.start)} – ${esc(ev.end)} Uhr</div>
     </header>
-    ${isReserved(ev) ? `<div class="res-box"><span>Dieser Termin ist nur <b>reserviert</b> und noch nicht fix zugesagt.</span>
+    ${isReserved(ev) && me?.role === 'admin' ? `<div class="res-box"><span>Dieser Termin ist nur <b>reserviert</b> und noch nicht fix zugesagt.</span>
       <button type="button" class="primary" id="btnConfirm">✓ Als fix bestätigen</button></div>` : ''}
     ${sections.join('')}${create}${changed}</div>`;
   $('#dlgDetail').showModal();
