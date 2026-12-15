@@ -333,3 +333,7 @@ details.calc[open] > summary { border-bottom: 1px solid var(--line); margin-bott
 .unit-wrap input { flex: 1 1 auto; margin-top: 0 !important; padding-right: 9px !important; }
 .unit { position: static; transform: none; flex: 0 0 auto; min-width: 2.6em; font-size: .85rem; color: var(--muted); }
 .sub-row .unit-wrap { margin-top: 0; }
+
+.k-price { border-radius: 10px; padding: 12px; background: #eef4fb; border: 1.5px solid var(--primary); color: #16467d; margin-bottom: 10px; }
+.k-price .d-title { color: inherit; }
+.k-price .v { font-size: 1.6rem; font-weight: 800; }

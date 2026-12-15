@@ -1118,23 +1118,29 @@ function calcTotals(c) {
   return { sell, cost, netCalc, net, vat: net * VAT, gross: net * (1 + VAT), costSum, profit: net - costSum };
 }
 const kRow = ([label, sub, v]) => `<div class="k-row"><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><b>${eur(v)}</b></div>`;
-function calcHtml(c, saved) {
+// Besichtigung: nur der Preis für den Kunden, kein Gewinn und keine Kosten
+const priceOnly = ev => ev?.type === 'besichtigung';
+function calcHtml(c, saved, onlyPrice) {
   const t = calcTotals(c);
   const pct = t.net > 0 ? Math.round(t.profit / t.net * 100) : 0;
   const costPct = t.net > 0 ? Math.min(100, Math.max(0, Math.round(t.costSum / t.net * 100))) : 100;
-  return `<div class="k-profit ${t.profit < 0 ? 'neg' : ''}"><div class="d-title">${t.profit < 0 ? 'Verlust' : 'Gewinn'} <span class="lock">🔒 nur Admins</span></div>
+  const head = onlyPrice
+    ? `<div class="k-price"><div class="d-title">Zu verrechnender Gesamtpreis <span class="lock">🔒 nur Admins</span></div>
+        <div class="v">${eur(t.gross)}</div><div>brutto, davon netto ${eur(t.net)} + 20 % MwSt ${eur(t.vat)}</div></div>`
+    : '';
+  return (onlyPrice ? head : `<div class="k-profit ${t.profit < 0 ? 'neg' : ''}"><div class="d-title">${t.profit < 0 ? 'Verlust' : 'Gewinn'} <span class="lock">🔒 nur Admins</span></div>
       <div class="v">${eur(t.profit)}</div><div>${t.net > 0 ? `${pct} % vom Nettopreis` : 'Noch kein Preis'}</div>
       <div class="k-bar"><i style="width:${costPct}%"></i><u style="width:${100 - costPct}%"></u></div>
-      <div class="k-leg"><span>Kosten ${eur(t.costSum)}</span><span>Netto ${eur(t.net)}</span></div></div>
+      <div class="k-leg"><span>Kosten ${eur(t.costSum)}</span><span>Netto ${eur(t.net)}</span></div></div>`) + `
     <section class="d-sec"><div class="d-title">Preis für den Kunden</div>
       ${t.sell.map(kRow).join('') || '<div class="hint">Noch keine Preise eingetragen.</div>'}
       ${c.agreedNet > 0 ? `<div class="k-sum k-mut"><span>Berechnet</span><span>${eur(t.netCalc)}</span></div><div class="k-sum"><span>Vereinbarter Preis netto</span><span>${eur(t.net)}</span></div>`
         : `<div class="k-sum"><span>Netto</span><span>${eur(t.net)}</span></div>`}
       <div class="k-sum k-mut"><span>+ 20 % MwSt</span><span>${eur(t.vat)}</span></div>
-      <div class="k-sum big"><span>Brutto</span><span>${eur(t.gross)}</span></div></section>
-    <section class="d-sec"><div class="d-title">Unsere Kosten</div>
+      <div class="k-sum big"><span>${onlyPrice ? 'Gesamtpreis brutto' : 'Brutto'}</span><span>${eur(t.gross)}</span></div></section>
+    ${onlyPrice ? '' : `<section class="d-sec"><div class="d-title">Unsere Kosten</div>
       ${t.cost.map(kRow).join('') || '<div class="hint">Noch keine Kosten eingetragen.</div>'}
-      <div class="k-sum big"><span>Kosten gesamt</span><span>${eur(t.costSum)}</span></div></section>
+      <div class="k-sum big"><span>Kosten gesamt</span><span>${eur(t.costSum)}</span></div></section>`}
     <div class="calc-actions"><button type="button" class="primary" id="btnCalcEdit">✏️ Kalkulation anpassen</button></div>
     <div class="d-foot">${saved ? `Kalkulation gespeichert von ${esc(saved.updatedBy || '')}, ${esc(new Date(saved.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}`
       : 'Vorschlag aus Termin und Standardsätzen, noch nicht gespeichert.'}</div>`;
@@ -1148,9 +1154,11 @@ async function renderCalcBox(ev) {
     calcEvent = ev; calcSaved = saved;
     const c = { ...calcDefaults(ev, r), ...(saved || {}) };
     const empty = !Object.values(r).some(v => num(v));
-    box.innerHTML = `<details class="calc" ${saved ? 'open' : ''}><summary>💶 Kalkulation ${saved ? `· Gewinn ${eur(calcTotals(c).profit)}` : '(Vorschlag)'}</summary>
+    const only = priceOnly(ev);
+    const sum = !saved ? '(Vorschlag)' : only ? `· Gesamtpreis ${eur(calcTotals(c).gross)}` : `· Gewinn ${eur(calcTotals(c).profit)}`;
+    box.innerHTML = `<details class="calc" ${saved ? 'open' : ''}><summary>💶 Kalkulation ${sum}</summary>
       ${empty ? '<p class="hint">Tipp: Trag zuerst unter ⚙︎ → „Kalkulation: Standardsätze“ eure Sätze ein, dann rechnet die App alles vor.</p>' : ''}
-      ${calcHtml(c, saved)}</details>`;
+      ${calcHtml(c, saved, only)}</details>`;
   } catch (err) { box.innerHTML = ''; }
 }
 // Bearbeiten
@@ -1174,6 +1182,7 @@ function readCalcForm() {
 }
 function updateCalcLive() {
   const t = calcTotals(readCalcForm());
+  if (priceOnly(calcEvent)) { $('#calcLive').innerHTML = `<span>Netto <b>${eur(t.net)}</b></span><span>Gesamtpreis brutto <b>${eur(t.gross)}</b></span>`; return; }
   $('#calcLive').innerHTML = `<span>Netto <b>${eur(t.net)}</b></span><span>Kosten <b>${eur(t.costSum)}</b></span><span class="${t.profit < 0 ? 'neg' : 'pos'}">${t.profit < 0 ? 'Verlust' : 'Gewinn'} <b>${eur(t.profit)}</b></span>`;
 }
 async function openCalcEdit() {
@@ -1183,6 +1192,7 @@ async function openCalcEdit() {
   $('#calcSell').innerHTML = CALC_SELL.map(d => calcInput(d, c[d[0]])).join('');
   $('#calcCost').innerHTML = CALC_COST.map(d => calcInput(d, c[d[0]])).join('');
   $('#calcSubs').innerHTML = (c.subs || []).map(subRow).join('');
+  $('#calcCost').closest('fieldset').hidden = priceOnly(ev); // Besichtigung: keine Kosten
   $('#calcError').hidden = true;
   updateCalcLive();
   $('#dlgDetail').close();
