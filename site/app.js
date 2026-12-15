@@ -1119,8 +1119,9 @@ function calcDefaults(ev, r) {
   const noBigLift = l => l === 'Nein' || (l || '').startsWith('Ja, aber klein');
   const carry = [[ev.floor, ev.lift], [ev.fromFloor, ev.fromLift], [ev.toFloor, ev.toLift]].some(([f, l]) => f && floorLevel(f) >= 1 && noBigLift(l));
   return {
-    workers: staff(ev).length || 1, hours: Math.round(hours * 100) / 100, rateSell: num(r.rateSell),
-    truckCount: TRUCK_TYPES.includes(ev.type) ? 1 : 0, truckSell: num(r.truckSell), km: 0, kmSell: num(r.kmSell),
+    // Besichtigung: Leute und Dauer der Besichtigung sagen nichts über den Auftrag, daher neutraler Vorschlag
+    workers: ev.type === 'besichtigung' ? 2 : staff(ev).length || 1, hours: ev.type === 'besichtigung' ? 4 : Math.round(hours * 100) / 100, rateSell: num(r.rateSell),
+    truckCount: TRUCK_TYPES.includes(ev.type) || ev.type === 'besichtigung' ? 1 : 0, truckSell: num(r.truckSell), km: 0, kmSell: num(r.kmSell),
     hvSell: hv ? num(r.hvSell) : 0, surchargeRate: carry ? num(r.surchargeRate) : 0, materialSell: 0,
     disposalM3: 0, disposalSell: num(r.disposalSell), extraSell: 0, agreedNet: 0,
     rateCost: num(r.rateCost), truckCost: num(r.truckCost), hvCost: hv ? num(r.hvCost) : 0, disposalCost: num(r.disposalCost),
@@ -1175,7 +1176,8 @@ function calcHtml(c, saved, onlyPrice) {
     ${onlyPrice ? '' : `<section class="d-sec"><div class="d-title">Unsere Kosten</div>
       ${t.cost.map(kRow).join('') || '<div class="hint">Noch keine Kosten eingetragen.</div>'}
       <div class="k-sum big"><span>Kosten gesamt</span><span>${eur(t.costSum)}</span></div></section>`}
-    <div class="calc-actions"><button type="button" class="primary" id="btnCalcEdit">✏️ Kalkulation anpassen</button></div>
+    <div class="calc-actions">${onlyPrice ? '<button type="button" class="primary" id="btnWizard">🧮 Schritt für Schritt kalkulieren</button>' : ''}
+      <button type="button" class="${onlyPrice ? '' : 'primary'}" id="btnCalcEdit">✏️ ${onlyPrice ? 'Alle Werte bearbeiten' : 'Kalkulation anpassen'}</button></div>
     <div class="d-foot">${saved ? `Kalkulation gespeichert von ${esc(saved.updatedBy || '')}, ${esc(new Date(saved.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}`
       : 'Vorschlag aus Termin und Standardsätzen, noch nicht gespeichert.'}</div>`;
 }
@@ -1266,3 +1268,93 @@ $('#formRates').addEventListener('submit', async e => {
   try { calcRates = (await api('PUT', '/api/calc-rates', r)).rates; $('#dlgRates').close(); }
   catch (err) { $('#ratesError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#ratesError').hidden = false; }
 });
+
+
+/* ---------- Kalkulation Schritt für Schritt (Besichtigung) ---------- */
+let wz = null; // { c, rates, i }
+const fmtN = v => String(Math.round(v * 100) / 100).replace('.', ',');
+const WZ_STEPS = [
+  { q: 'Wie viele Mitarbeiter werden benötigt?', type: 'stepper', key: 'workers', min: 1, step: 1, chips: [2, 3, 4, 5, 6], unit: 'Mitarbeiter' },
+  { q: 'Wie viele Stunden dauert die Arbeit?', type: 'stepper', key: 'hours', min: 0.5, step: 0.5, chips: [2, 4, 6, 8, 10], unit: 'Stunden' },
+  { q: 'Wird ein LKW gebraucht?', type: 'choice', key: 'truckCount', options: [['Kein LKW', 0], ['1 LKW', 1], ['2 LKW', 2], ['3 LKW', 3]] },
+  { q: 'Wie viele Kilometer Fahrt?', hint: 'Hin und zurück, für die Fahrtkosten.', type: 'amount', key: 'km', unit: 'km', chips: [0, 10, 20, 30, 50, 100] },
+  { q: 'Muss ein Halteverbot aufgestellt werden?', type: 'yesno', key: 'hvSell', rate: 'hvSell' },
+  { q: 'Muss ohne Lift getragen werden (ab dem 1. Stock)?', hint: 'Zuschlag pro Mitarbeiter und Stunde.', type: 'yesno', key: 'surchargeRate', rate: 'surchargeRate', info: ev => accessShort(ev.floor, ev.lift) },
+  { q: 'Wird Material gebraucht (Kartons, Folie)?', hint: 'Betrag netto, 0 = kein Material.', type: 'amount', key: 'materialSell', unit: '€', chips: [0, 30, 60, 100, 150] },
+  { q: 'Gibt es etwas zu entsorgen?', hint: 'Menge in Tonnen, 0 = nichts.', type: 'amount', key: 'disposalM3', unit: 't', chips: [0, 0.5, 1, 2, 3, 5] },
+  { q: 'Sonst noch etwas zu verrechnen?', hint: 'z. B. Klavier, Montage. Betrag netto, 0 = nichts.', type: 'amount', key: 'extraSell', unit: '€', chips: [0, 50, 100, 200] },
+  { q: 'Gesamtpreis', type: 'summary' },
+];
+async function openWizard() {
+  const ev = calcEvent; if (!ev) return;
+  const rates = await getRates();
+  wz = { c: { ...calcDefaults(ev, rates), ...(calcSaved || {}) }, rates, i: 0, ev };
+  $('#dlgDetail').close();
+  renderWizard();
+  $('#dlgWizard').showModal();
+}
+function renderWizard() {
+  const st = WZ_STEPS[wz.i], c = wz.c, n = WZ_STEPS.length;
+  $('#wzBar').style.width = `${(wz.i + 1) / n * 100}%`;
+  $('#wzStep').textContent = st.type === 'summary' ? 'Ergebnis' : `Schritt ${wz.i + 1} von ${n - 1}`;
+  $('#wzBack').disabled = wz.i === 0;
+  $('#wzNext').textContent = st.type === 'summary' ? '✓ Speichern' : 'Weiter ›';
+  let body = `<h3 class="wz-q">${esc(st.q)}</h3>${st.hint ? `<p class="hint">${esc(st.hint)}</p>` : ''}`;
+  const info = st.info?.(wz.ev); if (info) body += `<p class="wz-info">Laut Termin: ${esc(info)}</p>`;
+  if (st.type === 'stepper') {
+    body += `<div class="wz-stepper"><button type="button" data-d="-1">−</button><output>${fmtN(c[st.key])}</output><button type="button" data-d="1">+</button></div>
+      <div class="wz-unit">${esc(st.unit)}</div>
+      <div class="wz-chips">${st.chips.map(v => `<button type="button" class="${c[st.key] === v ? 'on' : ''}" data-set="${v}">${fmtN(v)}</button>`).join('')}</div>`;
+  } else if (st.type === 'choice') {
+    body += `<div class="wz-options">${st.options.map(([l, v]) => `<button type="button" class="${c[st.key] === v ? 'on' : ''}" data-pick="${v}">${esc(l)}</button>`).join('')}</div>`;
+  } else if (st.type === 'yesno') {
+    const rate = num(wz.rates[st.rate]);
+    const yes = c[st.key] > 0;
+    body += `<div class="wz-options two"><button type="button" class="${yes ? 'on' : ''}" data-yes="1">Ja</button><button type="button" class="${!yes ? 'on' : ''}" data-yes="0">Nein</button></div>
+      ${rate ? '' : '<p class="hint">Für diesen Punkt ist noch kein Standardsatz eingetragen (⚙︎ → Kalkulation: Standardsätze).</p>'}`;
+  } else if (st.type === 'amount') {
+    body += `<div class="wz-amount"><input type="text" inputmode="decimal" id="wzInput" value="${c[st.key] ? fmtN(c[st.key]) : ''}" placeholder="0"><span>${esc(st.unit)}</span></div>
+      <div class="wz-chips">${st.chips.map(v => `<button type="button" class="${c[st.key] === v ? 'on' : ''}" data-set="${v}">${fmtN(v)}</button>`).join('')}</div>`;
+  } else {
+    const t = calcTotals(c);
+    body = `<div class="k-price"><div class="d-title">Zu verrechnender Gesamtpreis</div><div class="v">${eur(t.gross)}</div>
+        <div>brutto, davon netto ${eur(t.net)} + 20 % MwSt ${eur(t.vat)}</div></div>
+      <section class="d-sec">${t.sell.map(kRow).join('') || '<div class="hint">Noch nichts zu verrechnen.</div>'}</section>
+      <label class="wz-agreed">Anderer Preis vereinbart? (netto, leer = berechneter Preis)
+        <span class="unit-wrap"><input type="text" inputmode="decimal" id="wzAgreed" value="${c.agreedNet ? fmtN(c.agreedNet) : ''}" placeholder="${fmtN(t.netCalc)}"><span class="unit">€</span></span></label>`;
+  }
+  $('#wzBody').innerHTML = body;
+  updateWizardRunning();
+  $('#wzInput')?.focus();
+}
+function updateWizardRunning() {
+  const t = calcTotals(wz.c);
+  $('#wzRunning').innerHTML = WZ_STEPS[wz.i].type === 'summary' ? '' : `Bisher: <b>${eur(t.gross)}</b> brutto`;
+}
+function wizardApplyInput() {
+  const st = WZ_STEPS[wz.i];
+  if (st.type === 'amount') wz.c[st.key] = Math.max(0, num($('#wzInput').value));
+  if (st.type === 'summary') wz.c.agreedNet = Math.max(0, num($('#wzAgreed').value));
+}
+$('#wzBody').addEventListener('click', e => {
+  const st = WZ_STEPS[wz.i], b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.d) { wz.c[st.key] = Math.max(st.min, Math.round((num(wz.c[st.key]) + Number(b.dataset.d) * st.step) * 100) / 100); return renderWizard(); }
+  if (b.dataset.set !== undefined) { wz.c[st.key] = Number(b.dataset.set); renderWizard(); if (st.type !== 'stepper') wizardNext(); return; }
+  if (b.dataset.pick !== undefined) { wz.c[st.key] = Number(b.dataset.pick); renderWizard(); return wizardNext(); }
+  if (b.dataset.yes !== undefined) { wz.c[st.key] = b.dataset.yes === '1' ? num(wz.rates[st.rate]) : 0; renderWizard(); return wizardNext(); }
+});
+$('#wzBody').addEventListener('input', () => { wizardApplyInput(); updateWizardRunning(); });
+$('#wzBody').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); wizardNext(); } });
+async function wizardNext() {
+  wizardApplyInput();
+  if (WZ_STEPS[wz.i].type === 'summary') {
+    try { await putCalc(wz.ev.id, wz.c); $('#dlgWizard').close(); openDetail(wz.ev.id); }
+    catch (err) { alert('Speichern hat nicht geklappt: ' + err.message); }
+    return;
+  }
+  wz.i++; renderWizard();
+}
+$('#wzNext').onclick = wizardNext;
+$('#wzBack').onclick = () => { wizardApplyInput(); if (wz.i > 0) { wz.i--; renderWizard(); } };
+$('#wzClose').onclick = () => { $('#dlgWizard').close(); openDetail(wz.ev.id); };
+$('#detailBody').addEventListener('click', e => { if (e.target.closest('#btnWizard')) openWizard(); });

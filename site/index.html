@@ -213,6 +213,17 @@
   </form>
 </dialog>
 
+<!-- Kalkulation Schritt für Schritt (Besichtigung, nur Admins) -->
+<dialog id="dlgWizard" class="wizard">
+  <div class="wz-top"><button type="button" id="wzClose" class="wz-x" aria-label="Schließen">×</button>
+    <div class="wz-progress"><i id="wzBar"></i></div><div id="wzStep" class="wz-stepno"></div></div>
+  <div id="wzBody" class="wz-body"></div>
+  <div class="wz-foot">
+    <div id="wzRunning" class="wz-running"></div>
+    <div class="wz-nav"><button type="button" id="wzBack">‹ Zurück</button><button type="button" id="wzNext" class="primary">Weiter ›</button></div>
+  </div>
+</dialog>
+
 <!-- Standardsätze für die Kalkulation (nur Admins) -->
 <dialog id="dlgRates">
   <form id="formRates" method="dialog">
