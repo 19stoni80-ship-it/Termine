@@ -1705,7 +1705,7 @@ async function openOffer() {
     const o = saved || offerDefaults(ev, offerCalc, co);
     const f = $('#formOffer');
     for (const k of ['subject', 'customer', 'addressLines', 'salutation', 'intro', 'closing', 'jobMode', 'jobFrom', 'jobTo', 'jobTime']) f[k].value = o[k] || '';
-    renderAddrChoices($('#offerAddrChoices'), saved ? [] : uniqAddr([['Beladeadresse', ev.fromAddress || ev.address], ['Entladeadresse', ev.toAddress || offerCalc.toAddress]]), 'An welche Adresse geht das Angebot?');
+    renderAddrChoices($('#offerAddrChoices'), saved ? [] : uniqAddr([[['uebersiedlung', 'transport'].includes(ev.type) ? 'Beladeadresse' : 'Einsatzort', ev.fromAddress || ev.address], ['Entladeadresse', ev.toAddress || offerCalc.toAddress]]), 'An welche Adresse geht das Angebot?');
     $('#jobChoices').innerHTML = (o.jobDates ? o.jobDates.split(',') : ['', '']).map(jobDateRow).join('');
     updateJobUi();
     f.showItems.checked = !!o.showItems; f.pauschal.checked = !!o.pauschal; f.validDays.value = o.validDays || 14;
@@ -1935,9 +1935,9 @@ $('#formCompany').addEventListener('submit', async e => {
 
 /* ---------- Adressauswahl für Angebot und Rechnung ---------- */
 // Bekannte Adressen nur als Vorschlag; gleiche nur einmal
-const uniqAddr = list => list.filter(x => x[1] && String(x[1]).trim()).filter((x, i, a) => a.findIndex(y => y[1].trim() === x[1].trim()) === i);
-const addrLines = v => v.includes('\n') ? v : v.replace(/,\s*(?=\d{4,5}\s)/, '\n');
 const oneLine = v => String(v || '').trim().replace(/\s*\n\s*/g, ', ');
+const uniqAddr = list => list.filter(x => x[1] && String(x[1]).trim()).filter((x, i, a) => a.findIndex(y => oneLine(y[1]) === oneLine(x[1])) === i);
+const addrLines = v => v.includes('\n') ? v : v.replace(/,\s*(?=\d{4,5}\s)/, '\n');
 function renderAddrChoices(box, choices, question) {
   box.innerHTML = choices.length ? `<span class="hint">${esc(question)} Antippen zum Übernehmen oder selbst eintragen:</span> ${choices.map(([k, v], i) =>
     `<button type="button" class="chip-btn" data-addr="${i}" title="${esc(v)}">${esc(k)}</button>`).join('')}` : '';
@@ -2018,7 +2018,7 @@ async function invoiceDefaults(ev) {
     subject: `Rechnung ${o?.subject ? o.subject.replace(/^Angebot\s*/i, '') : typeName}`.trim(),
     // Rechnungsanschrift nicht automatisch: bekannte Adressen nur als Vorschlag zum Antippen
     customer: o?.customer || ev.customer || '', addressLines: '', customerUid: '',
-    addrChoices: uniqAddr([['Anschrift aus dem Angebot', o?.addressLines], ['Beladeadresse', ev.fromAddress || ev.address],
+    addrChoices: uniqAddr([['Anschrift aus dem Angebot', o?.addressLines], [['uebersiedlung', 'transport'].includes(ev.type) ? 'Beladeadresse' : 'Einsatzort', ev.fromAddress || ev.address],
       ['Entladeadresse', ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)]]),
     typeName: ({ raeumung: 'Räumung', punsch: 'Punschlieferung', wahlplakat: 'Wahlplakatständer', hv: 'Halteverbotszone aufstellen' })[ev.type] || typeById(ev.type).name,
     moveType: ['uebersiedlung', 'transport'].includes(ev.type),
@@ -2068,6 +2068,7 @@ function fillInvoice(inv, co) {
   $('#invFrom').closest('label').firstChild.textContent = inv.moveType ? 'Leistung von' : 'Leistung in / von';
   $('#invTo').closest('label').hidden = !inv.moveType && !inv.placeTo;
   f.intro.value = inv.intro ?? invIntro(inv.typeName, inv.placeFrom, inv.placeTo, inv.moveType);
+  invAutoIntro = invIntro(inv.typeName, inv.placeFrom, inv.placeTo, inv.moveType);
   $('#invFields').disabled = !draft;
   $('#invTitle').textContent = draft ? (inv.id ? 'Rechnung (Entwurf)' : 'Rechnung erstellen') : invLabel(inv);
   $('#invFor').textContent = [invEv ? `${typeById(invEv.type).name}: ${eventTitle(invEv)}, ${parseDate(invEv.date).toLocaleDateString('de-AT')}` : inv.eventTitle,
@@ -2092,6 +2093,10 @@ async function openInvoice(inv, ev, returnId) {
     const co = await getCompany();
     invEv = ev || events.find(x => x.id === inv?.eventId) || null; invReturn = returnId || null;
     if (!inv) inv = await invoiceDefaults(invEv);
+    else if (!inv.no && invEv) { // gespeicherter Entwurf: Adressvorschläge neu, Eingaben bleiben
+      const d = await invoiceDefaults(invEv);
+      inv = { ...inv, addrChoices: d.addrChoices, typeName: d.typeName, moveType: d.moveType, placeFrom: d.placeFrom, placeTo: d.placeTo };
+    }
     fillInvoice(inv, co);
     $('#dlgDetail').close(); $('#dlgInvoices').close();
     $('#dlgInvoice').showModal();
@@ -2225,8 +2230,11 @@ async function invoicePdfFile(inv) {
 }
 addrChoiceClick($('#invAddrChoices'), () => $('#formInvoice').addressLines);
 addrChoiceClick($('#offerAddrChoices'), () => $('#formOffer').addressLines);
+let invAutoIntro = '';
 for (const id of ['#invFrom', '#invTo']) $(id).addEventListener('change', () => {
-  $('#formInvoice').intro.value = invIntro(invCur?.typeName, $('#invFrom').value, $('#invTo').value, invCur?.moveType);
+  const f = $('#formInvoice'), next = invIntro(invCur?.typeName, $('#invFrom').value, $('#invTo').value, invCur?.moveType);
+  if (f.intro.value.trim() && f.intro.value.trim() !== invAutoIntro.trim() && !confirm('Du hast die Einleitung selbst geändert. Durch den neuen Satz ersetzen?')) return;
+  f.intro.value = next; invAutoIntro = next;
 });
 $('#btnInvAddItem').onclick = () => { $('#invItems').insertAdjacentHTML('beforeend', offerItemRow()); $('#invItems .offer-row:last-child .oi-text').focus(); };
 $('#invItems').addEventListener('click', e => { if (e.target.closest('.sub-del')) { e.target.closest('.offer-row').remove(); updateInvLive(); } });
