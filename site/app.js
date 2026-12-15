@@ -1450,7 +1450,7 @@ const WZ_STEPS = [
 async function openWizard() {
   const ev = calcEvent; if (!ev) return;
   const rates = await getRates();
-  wz = { c: { ...calcDefaults(ev, rates), ...(calcSaved || {}) }, rates, i: 0, ev, carryTouched: !!calcSaved };
+  wz = { c: { ...calcDefaults(ev, rates), ...(calcNow() || {}) }, rates, i: 0, ev, carryTouched: !!calcNow() };
   $('#dlgDetail').close();
   renderWizard();
   $('#dlgWizard').showModal();
@@ -1640,14 +1640,15 @@ function updateOfferLive() {
   $('#offerLive').innerHTML = `<div class="k-sum"><span>Netto</span><span>${eur(o.net)}</span></div><div class="k-sum k-mut"><span>+ 20 % MwSt</span><span>${eur(o.net * VAT)}</span></div>
     <div class="k-sum big"><span>${o.pauschal ? 'Pauschalpreis' : 'Gesamtpreis'}</span><span>${eur(o.net * (1 + VAT))}</span></div>`;
 }
-let offerReturnId = null;
+let offerReturnId = null, offerTargetId = null;
 async function openOffer(parentId) {
   // Angebot der Besichtigung: dort öffnen und speichern, damit es nur eine Fassung mit einer Nummer gibt
-  const ev = parentId ? events.find(x => x.id === parentId) : calcEvent; if (!ev) return;
-  offerReturnId = calcEvent?.id || ev.id;
+  // Daten (Adressen, Kalkulation) kommen immer vom offenen Termin, gespeichert wird beim Angebot der Besichtigung
+  const ev = calcEvent; if (!ev) return;
+  offerReturnId = ev.id; offerTargetId = parentId || ev.id;
   try {
-    const [r, co, saved, pc] = await Promise.all([getRates(), getCompany(), getOffer(ev.id), parentId ? getCalc(ev.id) : Promise.resolve(calcNow())]);
-    offerEv = ev; offerCalc = { ...calcDefaults(ev, r), ...(pc || {}) }; offerSaved = saved;
+    const [r, co, saved] = await Promise.all([getRates(), getCompany(), getOffer(offerTargetId)]);
+    offerEv = ev; offerCalc = { ...calcDefaults(ev, r), ...(calcNow() || {}) }; offerSaved = saved;
     const o = saved || offerDefaults(ev, offerCalc, co);
     const f = $('#formOffer');
     for (const k of ['subject', 'customer', 'addressLines', 'salutation', 'intro', 'closing', 'jobMode', 'jobFrom', 'jobTo', 'jobTime']) f[k].value = o[k] || '';
@@ -1782,7 +1783,7 @@ async function offerPdfFile() {
   if (o.jobMode === 'range' && o.jobTo < o.jobFrom) throw new Error('„Bis“ liegt vor „Von“. Bitte die Daten prüfen.');
   if (o.jobMode === 'choice' && !o.jobDates) throw new Error('Bitte mindestens einen Termin zur Auswahl eintragen.');
   // Erst speichern, damit das Angebot seine fortlaufende Nummer bekommt
-  offerSaved = (await api('PUT', `/api/events/${encodeURIComponent(offerEv.id)}/offer`, o)).offer;
+  offerSaved = (await api('PUT', `/api/events/${encodeURIComponent(offerTargetId)}/offer`, o)).offer;
   $('#offerTitle').textContent = `Angebot ${offerSaved.no}`;
   const co = await getCompany();
   let pdf = await buildOfferPdf(offerSaved, co, offerEv, offerCalc);
