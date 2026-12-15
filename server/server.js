@@ -395,7 +395,7 @@ async function handle(req, res) {
     if (m === 'PUT') {
       // Ein Angebot der Besichtigung bzw. des ersten Tags wird nur dort geändert
       const ev = db.events[eventId];
-      if (ev && [ev.fromVisit, ev.series !== eventId ? ev.series : null].some(pid => pid && db.offers[pid])) fail(409, 'Das Angebot wurde in der Besichtigung erstellt und kann nur dort geändert werden');
+      if (ev && !db.offers[eventId] && [ev.fromVisit, ev.series !== eventId ? ev.series : null].some(pid => pid && db.offers[pid])) fail(409, 'Das Angebot wurde in der Besichtigung erstellt und kann nur dort geändert werden');
       const old = db.offers[eventId];
       const b = await readJson(req);
       const o = { ...cleanTexts(b, OFFER_KEYS), ...cleanCalc(pick(b, ['net', 'calcNet', 'validDays', 'showItems', 'pauschal'])) };
