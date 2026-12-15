@@ -288,3 +288,5 @@ a.d-action.route { justify-content: center; }
 .seg label + label span { border-left: 1px solid var(--line); }
 .seg input:checked + span { background: var(--primary); color: #fff; }
 .seg input[value=reserviert]:checked + span { background: #c77700; }
+.status-field .seg { position: relative; }
+.tg-ev.reserved { border: 2px dashed var(--c); border-left-width: 4px; }
