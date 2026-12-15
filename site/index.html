@@ -80,6 +80,15 @@
         <label class="file-btn">🖼️ Aus Galerie<input type="file" id="photoGallery" accept="image/*" multiple></label>
       </div>
     </fieldset>
+    <fieldset id="videoBox" class="photos videos" hidden>
+      <legend>Videos <small>(bis ca. 3 Min.)</small></legend>
+      <div class="thumbs"></div>
+      <div id="videoProgress" class="upload-progress" hidden><i></i><span></span></div>
+      <div class="actions">
+        <label class="file-btn primary-btn">🎥 Video aufnehmen<input type="file" id="videoCamera" accept="video/*" capture="environment"></label>
+        <label class="file-btn">🎞️ Video aus Galerie<input type="file" id="videoGallery" accept="video/*" multiple></label>
+      </div>
+    </fieldset>
     <fieldset id="fileBox" class="photos files">
       <legend>PDF-Dateien</legend>
       <ul class="file-list"></ul>
@@ -145,6 +154,10 @@
 </dialog>
 
 <!-- Foto groß -->
+<dialog id="dlgVideo" class="photo-dialog video-dialog">
+  <div class="photo-stage"><video id="videoBig" controls playsinline preload="metadata"></video></div>
+  <button type="button" id="videoClose" class="photo-close" aria-label="Schließen">×</button>
+</dialog>
 <dialog id="dlgPhoto" class="photo-dialog">
   <div class="photo-stage"><img id="photoBig" alt="Foto"></div>
   <button type="button" id="photoPrev" class="photo-nav prev" aria-label="Vorheriges Foto">‹</button>

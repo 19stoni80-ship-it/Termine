@@ -10,13 +10,15 @@ const PORT = Number(process.env.PORT || 3000);
 const DATA = process.env.DATA_DIR || '/data';
 const DB_FILE = path.join(DATA, 'db.json');
 const PHOTO_DIR = path.join(DATA, 'photos');
+const VIDEO_DIR = path.join(DATA, 'videos');
 const FILE_DIR = path.join(DATA, 'files');
 const SESSION_DAYS = 60;
 fs.mkdirSync(PHOTO_DIR, { recursive: true });
 fs.mkdirSync(FILE_DIR, { recursive: true });
+fs.mkdirSync(VIDEO_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -116,6 +118,7 @@ function cleanEvent(id, ev, user, old) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(out.date || '') || !/^\d{2}:\d{2}$/.test(out.start || '') || !/^\d{2}:\d{2}$/.test(out.end || '')) fail(400, 'Datum oder Zeit fehlt');
   out.id = id;
   out.files = filesOf(id).length;
+  out.videos = videosOf(id).length;
   out.created = old?.created || out.created || now();
   out.createdBy = old?.createdBy || user.name;
   out.updated = now();
@@ -248,6 +251,7 @@ async function handle(req, res) {
       delete db.events[id];
       for (const ph of Object.values(db.photos)) if (ph.eventId === id) removePhoto(ph.id);
       for (const f of Object.values(db.files)) if (f.eventId === id) removeFile(f.id);
+      for (const v of Object.values(db.videos)) if (v.eventId === id) removeVideo(v.id);
       delete db.calcs[id]; delete db.offers[id];
       save();
       return send(res, 200, {});
@@ -288,6 +292,76 @@ async function handle(req, res) {
       removePhoto(ph.id);
       if (db.events[ph.eventId]) db.events[ph.eventId].photos = Object.values(db.photos).filter(x => x.eventId === ph.eventId).length;
       save(); return send(res, 200, {});
+    }
+  }
+
+  /* Videos: werden in Stücken hochgeladen (geht auch über langsame Verbindungen und Proxys) */
+  if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/videos$/))) {
+    const eventId = r[1];
+    if (!canUseData(eventId, me)) fail(404, 'Termin nicht gefunden');
+    if (m === 'GET') return send(res, 200, { videos: videosOf(eventId) });
+    if (m === 'POST') { // Hochladen beginnen
+      cleanupVideoUploads();
+      const b = await readJson(req);
+      const size = Math.floor(Number(b.size) || 0);
+      if (size < 100) fail(400, 'Leeres Video');
+      if (size > VIDEO_MAX) fail(413, `Das Video ist zu groß (höchstens ${Math.round(VIDEO_MAX / 1048576)} MB)`);
+      try { const st = fs.statfsSync(VIDEO_DIR); if (st.bavail * st.bsize < size + 2 * 1024 ** 3) fail(507, 'Am Server ist nicht genug Platz frei'); } catch (e) { if (e.status) throw e; }
+      const ext = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp' }[b.type] || 'mp4';
+      const id = newId();
+      fs.writeFileSync(path.join(VIDEO_DIR, id + '.part'), Buffer.alloc(0));
+      db.videos[id] = { id, eventId, created: now(), by: me.name, byId: me.id, size, ext, received: 0, done: false };
+      save();
+      return send(res, 200, { video: db.videos[id], chunk: VIDEO_CHUNK });
+    }
+  }
+  if ((r = p.match(/^\/api\/videos\/([\w-]+)(\/chunk|\/finish|\/status)?$/))) {
+    const v = db.videos[r[1]]; if (!v || !canUseData(v.eventId, me)) fail(404, 'Video nicht gefunden');
+    const part = path.join(VIDEO_DIR, v.id + '.part');
+    if (r[2]) { // nur der eigene, noch offene Upload
+      if (v.done || v.byId !== me.id) fail(409, 'Upload ist schon abgeschlossen');
+      if (r[2] === '/status' && m === 'GET') return send(res, 200, { received: v.received });
+      if (r[2] === '/chunk' && m === 'PUT') {
+        const offset = Number(url.searchParams.get('offset'));
+        if (offset !== v.received) return send(res, 409, { error: 'Falsche Stelle', received: v.received });
+        const buf = await readBody(req, VIDEO_CHUNK + 1024);
+        if (v.received + buf.length > v.size) fail(400, 'Mehr Daten als angekündigt');
+        fs.appendFileSync(part, buf);
+        v.received += buf.length; v.touched = now(); save();
+        return send(res, 200, { received: v.received });
+      }
+      if (r[2] === '/finish' && m === 'POST') {
+        if (v.received !== v.size) fail(400, 'Das Video ist noch nicht vollständig');
+        const fd = fs.openSync(part, 'r'); const head = Buffer.alloc(12); fs.readSync(fd, head, 0, 12, 0); fs.closeSync(fd);
+        const box = head.subarray(4, 8).toString('latin1');
+        const ok = ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'].includes(box) || head.readUInt32BE(0) === 0x1a45dfa3;
+        if (!ok) { removeVideo(v.id); save(); fail(400, 'Das ist kein Video'); }
+        fs.renameSync(part, path.join(VIDEO_DIR, v.id + '.' + v.ext));
+        v.done = true; delete v.received; delete v.touched;
+        countVideos(v.eventId); save();
+        return send(res, 200, { video: v });
+      }
+    }
+    if (!r[2] && m === 'GET') {
+      if (!v.done) fail(404, 'Video nicht gefunden');
+      const file = path.join(VIDEO_DIR, v.id + '.' + v.ext), total = fs.statSync(file).size;
+      // MOV vom iPhone als MP4 melden, dann spielt es auch Chrome ab
+      const type = v.ext === 'webm' ? 'video/webm' : v.ext === '3gp' ? 'video/3gpp' : 'video/mp4';
+      const head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' };
+      const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (range && (range[1] || range[2])) { // Teilstücke für das Abspielen (Safari braucht das)
+        let start = range[1] ? Number(range[1]) : Math.max(0, total - Number(range[2]));
+        let end = range[1] && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
+        if (start >= total || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${total}` }); return res.end(); }
+        res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${total}`, 'Content-Length': end - start + 1 });
+        return fs.createReadStream(file, { start, end }).pipe(res);
+      }
+      res.writeHead(200, { ...head, 'Content-Length': total });
+      return fs.createReadStream(file).pipe(res);
+    }
+    if (!r[2] && m === 'DELETE') {
+      if (!v.done && v.byId !== me.id && me.role !== 'admin') fail(403, 'Nicht erlaubt');
+      removeVideo(v.id); countVideos(v.eventId); save(); return send(res, 200, {});
     }
   }
 
@@ -408,6 +482,19 @@ function countFiles(eventId) { if (db.events[eventId]) db.events[eventId].files 
 function removeFile(id) {
   delete db.files[id];
   fs.rmSync(path.join(FILE_DIR, id + '.pdf'), { force: true });
+}
+const VIDEO_MAX = 500 * 1024 * 1024, VIDEO_CHUNK = 8 * 1024 * 1024;
+function videosOf(eventId) { return Object.values(db.videos).filter(x => x.eventId === eventId && x.done).sort((a, b) => a.created - b.created); }
+function countVideos(eventId) { if (db.events[eventId]) db.events[eventId].videos = videosOf(eventId).length; }
+function removeVideo(id) {
+  const v = db.videos[id]; if (!v) return;
+  delete db.videos[id];
+  fs.rmSync(path.join(VIDEO_DIR, id + '.part'), { force: true });
+  fs.rmSync(path.join(VIDEO_DIR, id + '.' + v.ext), { force: true });
+}
+// Abgebrochene Uploads nach 6 Stunden wegräumen
+function cleanupVideoUploads() {
+  for (const v of Object.values(db.videos)) if (!v.done && now() - (v.touched || v.created) > 6 * 3600e3) removeVideo(v.id);
 }
 function removePhoto(id) {
   delete db.photos[id];

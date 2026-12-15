@@ -164,7 +164,7 @@ function refreshSelects() {
 function eventHtml(ev) {
   const t = typeById(ev.type);
   const title = eventTitle(ev);
-  const meta = [staff(ev).join(', '), eventPlace(ev), ev.photos ? `📷 ${ev.photos}` : '', ev.files ? `📄 ${ev.files}` : ''].filter(Boolean).join(' · ');
+  const meta = [staff(ev).join(', '), eventPlace(ev), ev.photos ? `📷 ${ev.photos}` : '', ev.videos ? `🎥 ${ev.videos}` : '', ev.files ? `📄 ${ev.files}` : ''].filter(Boolean).join(' · ');
   return `<button class="event${resCls(ev)}" style="--c:${t.color}" data-id="${esc(ev.id)}">
     <span class="time">${esc(ev.start)}–${esc(ev.end)}</span>
     <span class="info">${isReserved(ev) ? '<span class="res-badge">Reserviert</span>' : ''}<span class="badge" style="--c:${t.color}">${esc(t.name)}</span>
@@ -268,7 +268,7 @@ function openForm(ev, preset = {}) {
   $('#formError').hidden = true;
   $('#btnDelete').hidden = !ev;
   formEventId = ev?.id || newId(); formIsNew = !ev;
-  renderFormPhotos(); renderFormFiles();
+  renderFormPhotos(); renderFormFiles(); renderFormVideos();
   $('#dlgEvent').showModal();
 }
 function validate() {
@@ -309,7 +309,7 @@ form.addEventListener('submit', async e => {
   const ev = { ...(old || {}), ...data, ...(!old && linkFromVisit ? { fromVisit: linkFromVisit } : {}) };
   const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
   try {
-    if (!PHOTO_TYPES.includes(data.type)) await deletePhotosOf(formEventId);
+    if (!PHOTO_TYPES.includes(data.type)) { await deletePhotosOf(formEventId); await deleteVideosOf(formEventId); }
     ev.photos = await photoCount(formEventId);
     const saved = (await api('PUT', '/api/events/' + encodeURIComponent(formEventId), ev)).event;
     const i = events.findIndex(x => x.id === formEventId);
@@ -328,9 +328,9 @@ form.addEventListener('submit', async e => {
   cursor = parseDate(data.date);
   render();
 });
-form.type.addEventListener('change', () => { updateExtraFields(); renderFormPhotos(); });
+form.type.addEventListener('change', () => { updateExtraFields(); renderFormPhotos(); renderFormVideos(); });
 // Neuer Termin abgebrochen: dabei aufgenommene Fotos wieder entfernen
-$('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf(formEventId).catch(() => {}); deleteFilesOf(formEventId).catch(() => {}); formIsNew = false; } });
+$('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf(formEventId).catch(() => {}); deleteFilesOf(formEventId).catch(() => {}); deleteVideosOf(formEventId).catch(() => {}); formIsNew = false; } });
 form.addEventListener('input', e => e.target.classList.remove('invalid'));
 $('#btnCancel').onclick = () => $('#dlgEvent').close();
 // Termine am Server löschen (Fotos und PDFs löscht der Server mit)
@@ -444,6 +444,83 @@ $('#dlgPhoto').addEventListener('touchend', e => {
   if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) stepPhoto(dx < 0 ? 1 : -1);
 });
 async function photoCount(eventId) { return (await photosOf(eventId)).length; }
+
+/* ---------- Videos: Hochladen in Stücken mit Fortschritt, Abspielen in der App ---------- */
+const VIDEO_MAX = 500 * 1024 * 1024;
+const videoUrl = id => '/api/videos/' + encodeURIComponent(id);
+const videosOf = async eventId => (await api('GET', `/api/events/${encodeURIComponent(eventId)}/videos`)).videos;
+const deleteVideo = id => api('DELETE', videoUrl(id));
+async function deleteVideosOf(eventId) { for (const v of await videosOf(eventId)) await deleteVideo(v.id); }
+const mb = n => (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: n < 10485760 ? 1 : 0 }) + ' MB';
+// Ein Stück mit XMLHttpRequest, damit der Fortschritt innerhalb des Stücks sichtbar ist
+function sendChunk(url, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', url); x.setRequestHeader('X-Termine', '1'); x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = e => onProgress(e.loaded);
+    x.onload = () => { let d = null; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? resolve(d) : reject(Object.assign(new Error(d?.error || `Fehler ${x.status}`), { status: x.status, data: d })); };
+    x.onerror = () => reject(new Error('Keine Verbindung zum Server'));
+    x.send(blob);
+  });
+}
+async function uploadVideo(eventId, file, onProgress) {
+  if (file.size > VIDEO_MAX) throw new Error(`Das Video ist ${mb(file.size)} groß, erlaubt sind höchstens ${mb(VIDEO_MAX)} (etwa 3 Minuten).`);
+  const type = file.type || (/\.mov$/i.test(file.name) ? 'video/quicktime' : 'video/mp4');
+  const { video, chunk } = await api('POST', `/api/events/${encodeURIComponent(eventId)}/videos`, { size: file.size, type });
+  let pos = 0, tries = 0;
+  while (pos < file.size) {
+    const part = file.slice(pos, pos + chunk);
+    try {
+      const d = await sendChunk(`${videoUrl(video.id)}/chunk?offset=${pos}`, part, n => onProgress(pos + n, file.size));
+      pos = d.received; tries = 0;
+    } catch (err) {
+      if (++tries > 5) { deleteVideo(video.id).catch(() => {}); throw err; }
+      await new Promise(r => setTimeout(r, 1500 * tries)); // kurz warten, dann dort weitermachen, wo der Server steht
+      try { pos = (await api('GET', `${videoUrl(video.id)}/status`)).received; } catch {}
+    }
+    onProgress(pos, file.size);
+  }
+  return (await api('POST', `${videoUrl(video.id)}/finish`)).video;
+}
+const videoTile = (v, del) => `<span class="thumb video-thumb" data-video="${v.id}"><video src="${videoUrl(v.id)}#t=0.5" preload="metadata" muted playsinline></video><b class="play">▶</b>
+  <small>${mb(v.size)}</small>${del ? `<button type="button" class="thumb-del" data-vdel="${v.id}" aria-label="Video löschen">×</button>` : ''}</span>`;
+async function renderFormVideos() {
+  const box = $('#videoBox');
+  const show = PHOTO_TYPES.includes(form.type.value);
+  box.hidden = !show; if (!show) return;
+  let list = [];
+  try { list = await videosOf(formEventId); } catch {}
+  box.querySelector('.thumbs').innerHTML = list.map(v => videoTile(v, true)).join('') || '<span class="hint">Noch keine Videos.</span>';
+}
+async function addVideos(files) {
+  const box = $('#videoBox'), bar = $('#videoProgress');
+  box.classList.add('uploading');
+  for (const [i, f] of files.entries()) {
+    bar.hidden = false;
+    const label = files.length > 1 ? `Video ${i + 1} von ${files.length}: ` : '';
+    try {
+      await uploadVideo(formEventId, f, (done, total) => {
+        bar.querySelector('i').style.width = Math.round(done / total * 100) + '%';
+        bar.querySelector('span').textContent = `${label}${mb(done)} von ${mb(total)} hochgeladen (${Math.round(done / total * 100)} %). Bitte die App offen lassen.`;
+      });
+    } catch (err) { alert('Das Video konnte nicht gespeichert werden: ' + err.message); }
+  }
+  bar.hidden = true; box.classList.remove('uploading');
+  renderFormVideos();
+}
+$('#videoCamera').onchange = e => { addVideos([...e.target.files]); e.target.value = ''; };
+$('#videoGallery').onchange = e => { addVideos([...e.target.files]); e.target.value = ''; };
+function playVideo(id) {
+  const v = $('#videoBig'); v.src = videoUrl(id);
+  $('#dlgVideo').showModal(); v.play().catch(() => {});
+}
+$('#dlgVideo').addEventListener('close', () => { const v = $('#videoBig'); v.pause(); v.removeAttribute('src'); v.load(); });
+$('#videoClose').onclick = () => $('#dlgVideo').close();
+$('#videoBox').addEventListener('click', async e => {
+  const del = e.target.closest('[data-vdel]');
+  if (del) { if (confirm('Dieses Video löschen?')) { await deleteVideo(del.dataset.vdel); renderFormVideos(); } return; }
+  const t = e.target.closest('[data-video]'); if (t) playVideo(t.dataset.video);
+});
 
 /* ---------- PDF-Dateien (am Server, bei allen Terminarten) ---------- */
 const fileUrl = (id, download) => '/api/files/' + encodeURIComponent(id) + (download ? '?download=1' : '');
@@ -563,6 +640,18 @@ async function openDetail(id) {
       <ul class="file-list">${list.map(f => fileItem(f, false)).join('')}</ul></div>`);
   }
   if ($('#calcBox')) renderCalcBox(ev);
+  // Videos des Termins und ggf. der Besichtigung
+  const vGroups = [[ev.id, 'Videos']];
+  if (ev.series && ev.series !== ev.id) vGroups.push([ev.series, 'Videos vom ersten Tag']);
+  if (ev.fromVisit) vGroups.push([ev.fromVisit, 'Videos der Besichtigung']);
+  for (const [id, label] of vGroups) {
+    let list = [];
+    try { list = await videosOf(id); } catch {}
+    if (!list.length || detailId !== ev.id) continue;
+    const anchor = $('#detailBody .detail > .followup') || $('#detailBody .detail > .d-foot');
+    (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
+      <div class="thumbs">${list.map(v => videoTile(v, false)).join('')}</div></div>`);
+  }
   // Fotos des Termins und ggf. der Besichtigung
   const groups = [[ev.id, 'Fotos']];
   if (ev.series && ev.series !== ev.id) groups.push([ev.series, 'Fotos vom ersten Tag']);
@@ -608,6 +697,8 @@ $('#detailBody').addEventListener('click', async e => {
   }
   const img = e.target.closest('[data-photo]');
   if (img) return showPhoto(img);
+  const vid = e.target.closest('[data-video]');
+  if (vid) return playVideo(vid.dataset.video);
   const link = e.target.closest('.ev-link');
   if (link) { e.preventDefault(); return openDetail(link.dataset.id); }
   const btn = e.target.closest('[data-new]');
@@ -681,7 +772,7 @@ copyForm.addEventListener('submit', async e => {
         events[events.findIndex(x => x.id === root)] = saved;
       }
     }
-    const skip = ['id', 'created', 'createdBy', 'updated', 'updatedBy', 'photos', 'files'];
+    const skip = ['id', 'created', 'createdBy', 'updated', 'updatedBy', 'photos', 'files', 'videos'];
     const base = Object.fromEntries(Object.entries(src).filter(([k]) => !skip.includes(k)));
     for (const date of list) {
       const id = newId();
