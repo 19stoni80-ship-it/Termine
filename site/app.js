@@ -1729,7 +1729,7 @@ async function openOffer() {
   } catch (err) { alert('Angebot konnte nicht geöffnet werden: ' + err.message); }
 }
 // Briefkopf: Verlauf, Kreise und Logo als ein Bild; Texte kommen als echter PDF-Text darüber
-const COMPANY_DEFAULTS = { name: 'Eder & Steiner GmbH', street: 'Obersdorferstraße 5', city: '2201 Seyring, Österreich',
+const COMPANY_DEFAULTS = { name: 'Eder & Steiner GmbH', street: 'Obersdorfer Str. 5', city: '2201 Seyring, Österreich',
   phone: '+43 660 977 81 57', email: 'office@es-gmbh.at', web: 'www.es-gmbh.at' };
 const withDefaults = co => { const out = { ...COMPANY_DEFAULTS }; for (const [k, v] of Object.entries(co || {})) if (v) out[k] = v; return out; };
 let headJpeg = null;
@@ -1994,6 +1994,8 @@ async function invoiceDefaults(ev) {
     const its = offerItemsFromCalc(d, { ...calcDefaults(d, r), ...dc }, false);
     items.push(...(calcs.length > 1 ? its.map(x => ({ ...x, text: `${dAt(d.date)}: ${x.text}` })) : its));
   }
+  // Auf Rechnungen die tatsächlichen Stunden, ohne „ca.“
+  items = items.map(x => ({ ...x, text: String(x.text || '').replace(/ca\.\s*(\S+\s+Stunden?)/g, '$1') }));
   return {
     subject: `Rechnung ${o?.subject ? o.subject.replace(/^Angebot\s*/i, '') : typeName}`.trim(),
     customer: o?.customer || ev.customer || '', addressLines: o?.addressLines || ev.fromAddress || ev.address || '', customerUid: '',

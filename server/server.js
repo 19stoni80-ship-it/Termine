@@ -630,7 +630,7 @@ function nextInvoiceNo(take) {
   return next;
 }
 // Wie in der App: leere Felder mit den Firmendaten aus dem Briefkopf füllen
-const COMPANY_DEFAULTS = { name: 'Eder & Steiner GmbH', street: 'Obersdorferstraße 5', city: '2201 Seyring, Österreich', phone: '+43 660 977 81 57', email: 'office@es-gmbh.at', web: 'www.es-gmbh.at' };
+const COMPANY_DEFAULTS = { name: 'Eder & Steiner GmbH', street: 'Obersdorfer Str. 5', city: '2201 Seyring, Österreich', phone: '+43 660 977 81 57', email: 'office@es-gmbh.at', web: 'www.es-gmbh.at' };
 const companyNow = () => { const out = { ...COMPANY_DEFAULTS }; for (const [k, v] of Object.entries(db.company || {})) if (v) out[k] = v; return out; };
 const bumpNo = no => no.replace(/(\d+)$/, d => String(Number(d) + 1).padStart(d.length, '0'));
 function issueInvoice(inv, me) {
