@@ -311,7 +311,8 @@
     <fieldset id="invFields" class="plain">
       <label>Betreff<input type="text" name="subject" maxlength="200"></label>
       <label>Kunde<input type="text" name="customer" maxlength="200"></label>
-      <label>Anschrift des Kunden<textarea name="addressLines" rows="2" maxlength="400"></textarea></label>
+      <label>Rechnungsanschrift<textarea name="addressLines" rows="2" maxlength="400" placeholder="Straße und Nr.&#10;PLZ Ort"></textarea></label>
+      <div class="addr-choices" id="invAddrChoices" hidden></div>
       <label>UID-Nummer des Kunden (nur bei Firmen)<input type="text" name="customerUid" maxlength="40" placeholder="ATU…"></label>
       <label>Leistungsdatum<input type="text" name="serviceDate" maxlength="100" placeholder="z. B. 15.12.2026 oder 15.12. – 18.12.2026"></label>
       <div class="d-label">Positionen (Beträge netto)</div>

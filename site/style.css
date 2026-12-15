@@ -456,3 +456,5 @@ fieldset.plain:disabled #btnInvAddItem, fieldset.plain:disabled .sub-del { displ
 .inv-item .inv-right { display: flex; flex-direction: column; align-items: flex-end; gap: .25rem; flex: none; }
 .inv-list li { min-width: 0; }
 #dlgInvoices .inv-item { box-sizing: border-box; }
+.addr-choices { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 10px; }
+.addr-choices .chip-btn { padding: 4px 10px; border-radius: 99px; font-size: .85rem; }

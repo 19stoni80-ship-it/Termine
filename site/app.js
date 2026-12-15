@@ -1998,7 +1998,11 @@ async function invoiceDefaults(ev) {
   items = items.map(x => ({ ...x, text: String(x.text || '').replace(/ca\.\s*(\d[\d.,]*\s+(?:Stunden?|km|t)\b)/g, '$1') }));
   return {
     subject: `Rechnung ${o?.subject ? o.subject.replace(/^Angebot\s*/i, '') : typeName}`.trim(),
-    customer: o?.customer || ev.customer || '', addressLines: o?.addressLines || ev.fromAddress || ev.address || '', customerUid: '',
+    // Rechnungsanschrift nicht automatisch: bekannte Adressen nur als Vorschlag zum Antippen
+    customer: o?.customer || ev.customer || '', addressLines: '', customerUid: '',
+    addrChoices: [['Anschrift aus dem Angebot', o?.addressLines], ['Beladeadresse', ev.fromAddress || ev.address],
+      ['Entladeadresse', ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)]]
+      .filter(x => x[1]).filter((x, i, a) => a.findIndex(y => y[1].trim() === x[1].trim()) === i),
     serviceDate: ev.type === 'besichtigung' ? dAt(ev.date) : serviceDateOf(ev), items: items.length ? items : [{ text: '', price: 0 }],
     taxRate: 20, payDays: 14, note: co.invoiceNote || INV_NOTE, offerNo: o?.no || '', mixed: !o && calcs.length > 1,
   };
@@ -2030,6 +2034,9 @@ function fillInvoice(inv, co) {
   for (const k of ['subject', 'customer', 'addressLines', 'customerUid', 'serviceDate', 'note']) f[k].value = inv[k] || '';
   f.taxRate.value = String(inv.taxRate ?? 20); f.payDays.value = inv.payDays ?? 14;
   $('#invItems').innerHTML = (inv.items || []).map(invItemRow).join('');
+  const ch = draft ? inv.addrChoices || [] : [];
+  $('#invAddrChoices').innerHTML = ch.length ? `<span class="hint">An welche Adresse geht die Rechnung? Antippen zum Übernehmen oder selbst eintragen:</span> ${ch.map(([k, v], i) => `<button type="button" class="chip-btn" data-addr="${i}" title="${esc(v)}">${esc(k)}</button>`).join('')}` : '';
+  $('#invAddrChoices').hidden = !ch.length;
   $('#invFields').disabled = !draft;
   $('#invTitle').textContent = draft ? (inv.id ? 'Rechnung (Entwurf)' : 'Rechnung erstellen') : invLabel(inv);
   $('#invFor').textContent = [invEv ? `${typeById(invEv.type).name}: ${eventTitle(invEv)}, ${parseDate(invEv.date).toLocaleDateString('de-AT')}` : inv.eventTitle,
@@ -2071,7 +2078,7 @@ async function saveInvDraft() {
   const v = readInvoice();
   const inv = invCur?.id ? (await invApi('PUT', invCur.id, '', v)).invoice
     : (await api('POST', `/api/events/${encodeURIComponent(invEv.id)}/invoices`, v)).invoice;
-  invCur = inv; $('#btnInvDelete').hidden = false; $('#invTitle').textContent = 'Rechnung (Entwurf)';
+  invCur = { ...inv, addrChoices: invCur?.addrChoices }; $('#btnInvDelete').hidden = false; $('#invTitle').textContent = 'Rechnung (Entwurf)';
   return inv;
 }
 // PDF: im gleichen Briefkopf wie das Angebot
@@ -2185,6 +2192,13 @@ async function invoicePdfFile(inv) {
   if (!r.ok) throw new Error('PDF konnte nicht geladen werden');
   return new File([await r.blob()], invFileName(inv), { type: 'application/pdf' });
 }
+$('#invAddrChoices').addEventListener('click', e => {
+  const b = e.target.closest('[data-addr]'); if (!b) return;
+  const v = invCur?.addrChoices?.[Number(b.dataset.addr)]?.[1] || '';
+  // Adresse aus dem Termin in Zeilen: „Straße 1, 1010 Wien“ → zwei Zeilen
+  $('#formInvoice').addressLines.value = v.includes('\n') ? v : v.replace(/,\s*(?=\d{4,5}\s)/, '\n');
+  $('#formInvoice').addressLines.focus();
+});
 $('#btnInvAddItem').onclick = () => { $('#invItems').insertAdjacentHTML('beforeend', offerItemRow()); $('#invItems .offer-row:last-child .oi-text').focus(); };
 $('#invItems').addEventListener('click', e => { if (e.target.closest('.sub-del')) { e.target.closest('.offer-row').remove(); updateInvLive(); } });
 $('#formInvoice').addEventListener('input', updateInvLive);
@@ -2203,7 +2217,8 @@ $('#btnInvDelete').onclick = async () => {
 $('#btnInvIssue').onclick = async () => {
   const v = readInvoice(), t = invTotals(v);
   if (!(t.grossC > 0)) return invFail(new Error('Der Rechnungsbetrag ist 0 €. Bitte Positionen mit Preis eintragen.'));
-  if (!confirm(`Rechnung über ${cents(t.grossC)} an ${v.customer || 'den Kunden'} jetzt ausstellen?\n\nSie bekommt die nächste Rechnungsnummer und kann danach nicht mehr geändert werden, nur storniert.`)) return;
+  if (!v.customer || !v.addressLines) return invFail(new Error('Bitte Name und Rechnungsanschrift des Kunden eintragen.'));
+  if (!confirm(`Rechnung über ${cents(t.grossC)} jetzt ausstellen?\n\nAn:\n${v.customer}\n${v.addressLines}\n\nSie bekommt die nächste Rechnungsnummer und kann danach nicht mehr geändert werden, nur storniert.`)) return;
   try {
     const draft = await saveInvDraft();
     const inv = (await invApi('POST', draft.id, '/issue')).invoice;

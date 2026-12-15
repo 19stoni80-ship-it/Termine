@@ -493,7 +493,7 @@ async function handle(req, res) {
         if (!draft) fail(409, 'Diese Rechnung ist schon ausgestellt');
         if (inv.orderId && db.events[inv.eventId]?.series) checkOneInvoice(inv.orderId, inv.id);
         if (!(inv.grossC > 0)) fail(400, 'Der Rechnungsbetrag ist 0 €. Bitte Positionen mit Preis eintragen.');
-        if (inv.grossC > 40000 && !(inv.customer && inv.addressLines)) fail(400, 'Ab 400 € brutto müssen Name und Anschrift des Kunden auf der Rechnung stehen.');
+        if (!(inv.customer && inv.addressLines)) fail(400, 'Bitte Name und Rechnungsanschrift des Kunden eintragen.');
         if (!inv.serviceDate) fail(400, 'Bitte das Leistungsdatum eintragen.');
         if (inv.taxRate === 0 && !inv.note) fail(400, 'Bei 0 % Umsatzsteuer muss im Hinweis der Grund stehen.');
         const co = companyNow();
