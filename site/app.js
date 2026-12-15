@@ -315,6 +315,10 @@ form.addEventListener('submit', async e => {
     const i = events.findIndex(x => x.id === formEventId);
     if (i >= 0) events[i] = saved; else events.push(saved);
     cacheData();
+    // Kalkulation aus der Besichtigung übernehmen
+    if (!old && linkFromVisit && me?.role === 'admin') {
+      try { const c = await getCalc(linkFromVisit); if (c && !(await getCalc(formEventId))) await putCalc(formEventId, c); } catch {}
+    }
   } catch (err) {
     $('#formError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#formError').hidden = false;
     return;
@@ -509,6 +513,7 @@ async function openDetail(id) {
       <h3>${esc(eventTitle(ev))}</h3>
       <div class="d-when">📅 ${esc(fmtLong(parseDate(ev.date)))}<br>🕒 ${esc(ev.start)} – ${esc(ev.end)} Uhr</div>
     </header>
+    ${me?.role === 'admin' && ev.type !== 'lager' ? '<div id="calcBox"></div>' : ''}
     ${isReserved(ev) && me?.role === 'admin' ? `<div class="res-box"><span>Dieser Termin ist nur <b>reserviert</b> und noch nicht fix zugesagt.</span>
       <button type="button" class="primary" id="btnConfirm">✓ Als fix bestätigen</button></div>` : ''}
     ${sections.join('')}${create}${changed}</div>`;
@@ -525,6 +530,7 @@ async function openDetail(id) {
     (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
       <ul class="file-list">${list.map(f => fileItem(f, false)).join('')}</ul></div>`);
   }
+  if ($('#calcBox')) renderCalcBox(ev);
   // Fotos des Termins und ggf. der Besichtigung
   const groups = [[ev.id, 'Fotos']];
   if (ev.series && ev.series !== ev.id) groups.push([ev.series, 'Fotos vom ersten Tag']);
@@ -694,6 +700,7 @@ async function openSettings() {
   sForm.onlyMine.checked = settings.onlyMine;
   $('#meInfo').innerHTML = me ? `Angemeldet als <b>${esc(me.name)}</b>${me.role === 'admin' ? ' (Admin, du siehst alle Termine)' : '. Du siehst die Termine, bei denen du eingeteilt bist.'}` : '';
   $('#btnUsers').hidden = me?.role !== 'admin';
+  $('#btnRates').hidden = me?.role !== 'admin';
   $('#btnExport').hidden = me?.role !== 'admin';
   const local = store.get('events', []);
   const lp = await localPhotos();
@@ -1047,4 +1054,164 @@ document.querySelectorAll('input[type=password]').forEach(inp => {
   wrap.append(btn);
   // nach dem Absenden wieder verbergen
   inp.form?.addEventListener('submit', () => { inp.type = 'password'; btn.textContent = '👁'; btn.title = 'Passwort anzeigen'; btn.setAttribute('aria-label', btn.title); });
+});
+
+
+/* ---------- Kalkulation (nur Admins, der Server gibt sie Mitarbeitern nicht heraus) ---------- */
+const VAT = 0.2;
+const RATE_FIELDS = {
+  sell: [['rateSell', 'Arbeitsstunde pro Mitarbeiter', '€/Std.'], ['truckSell', 'LKW pro Tag', '€'], ['kmSell', 'Kilometer', '€/km'],
+    ['hvSell', 'Halteverbot (Pauschale)', '€'], ['surchargeSell', 'Zuschlag Tragen ohne Lift ab 2. Stock', '€'], ['disposalSell', 'Entsorgung pro m³', '€/m³']],
+  cost: [['rateCost', 'Lohn pro Stunde (mit Nebenkosten)', '€/Std.'], ['truckCost', 'LKW und Sprit pro Tag', '€'],
+    ['hvCost', 'Halteverbot-Gebühr', '€'], ['disposalCost', 'Deponie pro m³', '€/m³']],
+};
+let calcRates = null;
+const getRates = async () => calcRates || (calcRates = (await api('GET', '/api/calc-rates')).rates || {});
+const getCalc = async id => (await api('GET', `/api/events/${encodeURIComponent(id)}/calc`)).calc;
+const putCalc = (id, c) => { const { updated, updatedBy, ...v } = c; return api('PUT', `/api/events/${encodeURIComponent(id)}/calc`, v); };
+const eur = n => (Math.round((n || 0) * 100) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+const TRUCK_TYPES = ['uebersiedlung', 'transport', 'raeumung', 'punsch', 'wahlplakat', 'hv'];
+// Vorschlag aus dem Termin und den Standardsätzen
+function calcDefaults(ev, r) {
+  const hours = Math.max(0, (toMin(ev.end) - toMin(ev.start)) / 60);
+  const hv = ev.type === 'hv' || [ev.noParking, ev.fromNoParking, ev.toNoParking].includes('Ja');
+  const heavy = [accessShort(ev.floor, ev.lift), accessShort(ev.fromFloor, ev.fromLift), accessShort(ev.toFloor, ev.toLift)].filter(x => x.endsWith('⚠️')).length;
+  return {
+    workers: staff(ev).length || 1, hours: Math.round(hours * 100) / 100, rateSell: num(r.rateSell),
+    truckCount: TRUCK_TYPES.includes(ev.type) ? 1 : 0, truckSell: num(r.truckSell), km: 0, kmSell: num(r.kmSell),
+    hvSell: hv ? num(r.hvSell) : 0, surchargeSell: heavy * num(r.surchargeSell), materialSell: 0,
+    disposalM3: 0, disposalSell: num(r.disposalSell), extraSell: 0, agreedNet: 0,
+    rateCost: num(r.rateCost), truckCost: num(r.truckCost), hvCost: hv ? num(r.hvCost) : 0, disposalCost: num(r.disposalCost),
+    otherCost: 0, subs: [],
+  };
+}
+function calcTotals(c) {
+  const sell = [
+    ['Arbeit', `${c.workers} Mitarbeiter × ${String(c.hours).replace('.', ',')} Std. × ${eur(c.rateSell)}`, c.workers * c.hours * c.rateSell],
+    ['LKW', `${c.truckCount} × ${eur(c.truckSell)}`, c.truckCount * c.truckSell],
+    ['Fahrt', `${c.km} km × ${eur(c.kmSell)}`, c.km * c.kmSell],
+    ['Halteverbot', '', c.hvSell],
+    ['Zuschlag Tragen', 'ohne Lift ab 2. Stock', c.surchargeSell],
+    ['Material', 'Kartons, Folie usw.', c.materialSell],
+    ['Entsorgung', `${String(c.disposalM3).replace('.', ',')} m³ × ${eur(c.disposalSell)}`, c.disposalM3 * c.disposalSell],
+    ['Sonstiges', '', c.extraSell],
+  ].filter(x => x[2]);
+  const cost = [
+    ['Lohn', `${c.workers} × ${String(c.hours).replace('.', ',')} Std. × ${eur(c.rateCost)}`, c.workers * c.hours * c.rateCost],
+    ['LKW und Sprit', `${c.truckCount} × ${eur(c.truckCost)}`, c.truckCount * c.truckCost],
+    ['Halteverbot-Gebühr', '', c.hvCost],
+    ['Deponie', `${String(c.disposalM3).replace('.', ',')} m³ × ${eur(c.disposalCost)}`, c.disposalM3 * c.disposalCost],
+    ...(c.subs || []).filter(x => num(x.cost)).map(x => ['Subunternehmen', x.name || '', num(x.cost)]),
+    ['Sonstige Kosten', '', c.otherCost],
+  ].filter(x => x[2]);
+  const netCalc = sell.reduce((a, x) => a + x[2], 0);
+  const net = c.agreedNet > 0 ? c.agreedNet : netCalc;
+  const costSum = cost.reduce((a, x) => a + x[2], 0);
+  return { sell, cost, netCalc, net, vat: net * VAT, gross: net * (1 + VAT), costSum, profit: net - costSum };
+}
+const kRow = ([label, sub, v]) => `<div class="k-row"><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><b>${eur(v)}</b></div>`;
+function calcHtml(c, saved) {
+  const t = calcTotals(c);
+  const pct = t.net > 0 ? Math.round(t.profit / t.net * 100) : 0;
+  const costPct = t.net > 0 ? Math.min(100, Math.max(0, Math.round(t.costSum / t.net * 100))) : 100;
+  return `<div class="k-profit ${t.profit < 0 ? 'neg' : ''}"><div class="d-title">${t.profit < 0 ? 'Verlust' : 'Gewinn'} <span class="lock">🔒 nur Admins</span></div>
+      <div class="v">${eur(t.profit)}</div><div>${t.net > 0 ? `${pct} % vom Nettopreis` : 'Noch kein Preis'}</div>
+      <div class="k-bar"><i style="width:${costPct}%"></i><u style="width:${100 - costPct}%"></u></div>
+      <div class="k-leg"><span>Kosten ${eur(t.costSum)}</span><span>Netto ${eur(t.net)}</span></div></div>
+    <section class="d-sec"><div class="d-title">Preis für den Kunden</div>
+      ${t.sell.map(kRow).join('') || '<div class="hint">Noch keine Preise eingetragen.</div>'}
+      ${c.agreedNet > 0 ? `<div class="k-sum k-mut"><span>Berechnet</span><span>${eur(t.netCalc)}</span></div><div class="k-sum"><span>Vereinbarter Preis netto</span><span>${eur(t.net)}</span></div>`
+        : `<div class="k-sum"><span>Netto</span><span>${eur(t.net)}</span></div>`}
+      <div class="k-sum k-mut"><span>+ 20 % MwSt</span><span>${eur(t.vat)}</span></div>
+      <div class="k-sum big"><span>Brutto</span><span>${eur(t.gross)}</span></div></section>
+    <section class="d-sec"><div class="d-title">Unsere Kosten</div>
+      ${t.cost.map(kRow).join('') || '<div class="hint">Noch keine Kosten eingetragen.</div>'}
+      <div class="k-sum big"><span>Kosten gesamt</span><span>${eur(t.costSum)}</span></div></section>
+    <div class="calc-actions"><button type="button" class="primary" id="btnCalcEdit">✏️ Kalkulation anpassen</button></div>
+    <div class="d-foot">${saved ? `Kalkulation gespeichert von ${esc(saved.updatedBy || '')}, ${esc(new Date(saved.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}`
+      : 'Vorschlag aus Termin und Standardsätzen, noch nicht gespeichert.'}</div>`;
+}
+let calcEvent = null, calcSaved = null;
+async function renderCalcBox(ev) {
+  const box = $('#calcBox'); if (!box) return;
+  try {
+    const [r, saved] = await Promise.all([getRates(), getCalc(ev.id)]);
+    if (detailId !== ev.id) return;
+    calcEvent = ev; calcSaved = saved;
+    const c = { ...calcDefaults(ev, r), ...(saved || {}) };
+    const empty = !Object.values(r).some(v => num(v));
+    box.innerHTML = `<details class="calc" ${saved ? 'open' : ''}><summary>💶 Kalkulation ${saved ? `· Gewinn ${eur(calcTotals(c).profit)}` : '(Vorschlag)'}</summary>
+      ${empty ? '<p class="hint">Tipp: Trag zuerst unter ⚙︎ → „Kalkulation: Standardsätze“ eure Sätze ein, dann rechnet die App alles vor.</p>' : ''}
+      ${calcHtml(c, saved)}</details>`;
+  } catch (err) { box.innerHTML = ''; }
+}
+// Bearbeiten
+const CALC_SELL = [['workers', 'Mitarbeiter', ''], ['hours', 'Stunden', 'Std.'], ['rateSell', 'Stundensatz pro Mitarbeiter', '€'],
+  ['truckCount', 'Anzahl LKW', ''], ['truckSell', 'LKW pro Tag', '€'], ['km', 'Kilometer', 'km'], ['kmSell', 'pro km', '€'],
+  ['hvSell', 'Halteverbot', '€'], ['surchargeSell', 'Zuschlag Tragen', '€'], ['materialSell', 'Material', '€'],
+  ['disposalM3', 'Entsorgung Menge', 'm³'], ['disposalSell', 'Entsorgung pro m³', '€'], ['extraSell', 'Sonstiges', '€'],
+  ['agreedNet', 'Vereinbarter Preis netto (leer = berechnet)', '€', true]];
+const CALC_COST = [['rateCost', 'Lohn pro Stunde', '€'], ['truckCost', 'LKW und Sprit pro LKW', '€'], ['hvCost', 'Halteverbot-Gebühr', '€'],
+  ['disposalCost', 'Deponie pro m³', '€'], ['otherCost', 'Sonstige Kosten', '€']];
+const calcInput = ([k, label, unit, wide], v) => `<label class="${wide ? 'wide' : ''}">${esc(label)}<span class="unit-wrap"><input type="text" inputmode="decimal" name="${k}" value="${v ? String(v).replace('.', ',') : ''}" placeholder="0">${unit ? `<span class="unit">${unit}</span>` : ''}</span></label>`;
+const subRow = (x = {}) => `<div class="sub-row"><input type="text" class="sub-name" placeholder="Firma" value="${esc(x.name || '')}">
+  <span class="unit-wrap"><input type="text" inputmode="decimal" class="sub-cost" placeholder="0" value="${x.cost ? String(x.cost).replace('.', ',') : ''}"><span class="unit">€</span></span>
+  <button type="button" class="sub-del" aria-label="Entfernen">×</button></div>`;
+function readCalcForm() {
+  const f = $('#formCalc'), c = {};
+  for (const [k] of [...CALC_SELL, ...CALC_COST]) c[k] = num(f.elements[k].value);
+  c.subs = [...document.querySelectorAll('#calcSubs .sub-row')].map(r => ({ name: r.querySelector('.sub-name').value.trim(), cost: num(r.querySelector('.sub-cost').value) }))
+    .filter(x => x.name || x.cost);
+  return c;
+}
+function updateCalcLive() {
+  const t = calcTotals(readCalcForm());
+  $('#calcLive').innerHTML = `<span>Netto <b>${eur(t.net)}</b></span><span>Kosten <b>${eur(t.costSum)}</b></span><span class="${t.profit < 0 ? 'neg' : 'pos'}">${t.profit < 0 ? 'Verlust' : 'Gewinn'} <b>${eur(t.profit)}</b></span>`;
+}
+async function openCalcEdit() {
+  const ev = calcEvent; if (!ev) return;
+  const c = { ...calcDefaults(ev, await getRates()), ...(calcSaved || {}) };
+  $('#calcFor').textContent = `${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}`;
+  $('#calcSell').innerHTML = CALC_SELL.map(d => calcInput(d, c[d[0]])).join('');
+  $('#calcCost').innerHTML = CALC_COST.map(d => calcInput(d, c[d[0]])).join('');
+  $('#calcSubs').innerHTML = (c.subs || []).map(subRow).join('');
+  $('#calcError').hidden = true;
+  updateCalcLive();
+  $('#dlgDetail').close();
+  $('#dlgCalc').showModal();
+}
+$('#detailBody').addEventListener('click', e => { if (e.target.closest('#btnCalcEdit')) openCalcEdit(); });
+$('#formCalc').addEventListener('input', updateCalcLive);
+$('#btnAddSub').onclick = () => { $('#calcSubs').insertAdjacentHTML('beforeend', subRow()); $('#calcSubs .sub-row:last-child .sub-name').focus(); };
+$('#calcSubs').addEventListener('click', e => { const d = e.target.closest('.sub-del'); if (d) { d.closest('.sub-row').remove(); updateCalcLive(); } });
+const backToDetail = () => { if (calcEvent) openDetail(calcEvent.id); };
+$('#btnCalcCancel').onclick = () => { $('#dlgCalc').close(); backToDetail(); };
+$('#btnCalcReset').onclick = async () => {
+  if (!confirm('Kalkulation dieses Termins löschen? Danach zeigt die App wieder den Vorschlag aus den Standardsätzen.')) return;
+  try { await api('DELETE', `/api/events/${encodeURIComponent(calcEvent.id)}/calc`); $('#dlgCalc').close(); backToDetail(); }
+  catch (err) { $('#calcError').textContent = err.message; $('#calcError').hidden = false; }
+};
+$('#formCalc').addEventListener('submit', async e => {
+  e.preventDefault();
+  try { await putCalc(calcEvent.id, readCalcForm()); $('#dlgCalc').close(); backToDetail(); }
+  catch (err) { $('#calcError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#calcError').hidden = false; }
+});
+// Standardsätze
+$('#btnRates').onclick = async () => {
+  calcRates = null;
+  let r = {};
+  try { r = await getRates(); } catch (err) { return alert(err.message); }
+  $('#ratesSell').innerHTML = RATE_FIELDS.sell.map(d => calcInput(d, r[d[0]])).join('');
+  $('#ratesCost').innerHTML = RATE_FIELDS.cost.map(d => calcInput(d, r[d[0]])).join('');
+  $('#ratesError').hidden = true;
+  $('#dlgRates').showModal();
+};
+$('#btnRatesCancel').onclick = () => $('#dlgRates').close();
+$('#formRates').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, r = {};
+  for (const [k] of [...RATE_FIELDS.sell, ...RATE_FIELDS.cost]) r[k] = num(f.elements[k].value);
+  try { calcRates = (await api('PUT', '/api/calc-rates', r)).rates; $('#dlgRates').close(); }
+  catch (err) { $('#ratesError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#ratesError').hidden = false; }
 });

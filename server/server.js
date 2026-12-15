@@ -16,7 +16,7 @@ fs.mkdirSync(PHOTO_DIR, { recursive: true });
 fs.mkdirSync(FILE_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -248,6 +248,7 @@ async function handle(req, res) {
       delete db.events[id];
       for (const ph of Object.values(db.photos)) if (ph.eventId === id) removePhoto(ph.id);
       for (const f of Object.values(db.files)) if (f.eventId === id) removeFile(f.id);
+      delete db.calcs[id];
       save();
       return send(res, 200, {});
     }
@@ -290,6 +291,20 @@ async function handle(req, res) {
     }
   }
 
+  /* Kalkulation: nur Admins, Mitarbeiter bekommen sie nie zu sehen */
+  if (p === '/api/calc-rates' || /^\/api\/events\/[\w-]{1,80}\/calc$/.test(p)) {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    if (p === '/api/calc-rates') {
+      if (m === 'GET') return send(res, 200, { rates: db.calcRates });
+      if (m === 'PUT') { db.calcRates = cleanCalc(await readJson(req)); save(); return send(res, 200, { rates: db.calcRates }); }
+    } else {
+      const eventId = p.split('/')[3];
+      if (m === 'GET') return send(res, 200, { calc: db.calcs[eventId] || null });
+      if (m === 'PUT') { db.calcs[eventId] = { ...cleanCalc(await readJson(req)), updated: now(), updatedBy: me.name }; save(); return send(res, 200, { calc: db.calcs[eventId] }); }
+      if (m === 'DELETE') { delete db.calcs[eventId]; save(); return send(res, 200, {}); }
+    }
+  }
+
   /* PDF-Dateien */
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/files$/))) {
     const eventId = r[1];
@@ -322,6 +337,19 @@ async function handle(req, res) {
   }
   return send(res, 404, { error: 'nicht gefunden' });
 }
+// Kalkulation: nur Zahlen, kurze Texte und eine Liste Subunternehmen
+function cleanCalc(b) {
+  const out = {};
+  if (!b || typeof b !== 'object') return out;
+  for (const [k, v] of Object.entries(b)) {
+    if (!/^[a-zA-Z][a-zA-Z0-9]{0,30}$/.test(k)) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.round(v * 100) / 100;
+    else if (typeof v === 'string') out[k] = v.slice(0, 200);
+  }
+  if (Array.isArray(b.subs)) out.subs = b.subs.slice(0, 20).map(x => ({ name: String(x?.name || '').slice(0, 100), cost: Number.isFinite(Number(x?.cost)) ? Math.round(Number(x.cost) * 100) / 100 : 0 }));
+  return out;
+}
+
 /* ---------- Wer darf welchen Termin sehen ---------- */
 function assigned(ev, u) {
   const names = Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person];

@@ -290,3 +290,41 @@ a.d-action.route { justify-content: center; }
 .seg input[value=reserviert]:checked + span { background: #c77700; }
 .status-field .seg { position: relative; }
 .tg-ev.reserved { border: 2px dashed var(--c); border-left-width: 4px; }
+
+/* ---------- Kalkulation (nur Admins) ---------- */
+details.calc { margin-bottom: 10px; border: 1.5px solid #1f7a4d; border-radius: 10px; padding: 0 10px; background: #fbfdfc; }
+details.calc > summary { cursor: pointer; padding: 10px 2px; font-weight: 700; color: #155c39; list-style-position: inside; }
+details.calc[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.k-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: .95rem; }
+.k-row small { display: block; color: var(--muted); font-size: .78rem; }
+.k-row b { white-space: nowrap; }
+.k-sum { display: flex; justify-content: space-between; padding: 6px 0; font-weight: 700; }
+.k-sum.big { font-size: 1.1rem; border-top: 2px solid var(--text); margin-top: 4px; padding-top: 8px; }
+.k-mut { color: var(--muted); font-weight: 500; }
+.k-profit { border-radius: 10px; padding: 12px; background: #e8f6ee; border: 1.5px solid #1f7a4d; color: #155c39; margin-bottom: 10px; }
+.k-profit .d-title { color: inherit; }
+.k-profit.neg { background: #fdecea; border-color: var(--danger); color: #8c1d13; }
+.k-profit .v { font-size: 1.6rem; font-weight: 800; }
+.k-bar { height: 10px; border-radius: 5px; background: #eee; overflow: hidden; margin-top: 8px; display: flex; }
+.k-bar i { display: block; background: var(--danger); } .k-bar u { display: block; background: #1f7a4d; }
+.k-leg { display: flex; justify-content: space-between; font-size: .78rem; margin-top: 4px; color: var(--text); }
+.lock { font-size: .72rem; font-weight: 600; color: var(--muted); background: #eef1f5; border-radius: 10px; padding: 2px 8px; float: right; text-transform: none; letter-spacing: 0; }
+.calc-actions { display: flex; margin: 4px 0 6px; } .calc-actions button { flex: 1; }
+.calc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.calc-grid label { margin: 0; font-size: .85rem; }
+.calc-grid label.wide { grid-column: 1 / -1; }
+.unit-wrap { position: relative; display: block; }
+.unit-wrap input { width: 100%; box-sizing: border-box; padding-right: 44px; text-align: right; }
+.unit { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: .85rem; pointer-events: none; }
+.sub-row { display: grid; grid-template-columns: 1fr 120px 32px; gap: 6px; margin-bottom: 6px; align-items: center; }
+.sub-del { width: 30px; height: 30px; padding: 0; border-radius: 50%; color: var(--danger); }
+.calc-live { position: sticky; bottom: -18px; background: #fff; border-top: 1px solid var(--line); padding: 10px 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .9rem; }
+.calc-live .pos { color: #1f7a4d; } .calc-live .neg { color: var(--danger); }
+.unit-wrap { min-width: 0; }
+.calc-grid .unit-wrap input, .sub-row .unit-wrap input { padding-right: 40px !important; min-width: 0; }
+.sub-row input { min-width: 0; width: 100%; box-sizing: border-box; }
+.sub-row { grid-template-columns: minmax(0, 1fr) 110px 32px; }
+.calc-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.sub-row { grid-template-columns: minmax(0, 1fr) 32px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.sub-row .sub-name { grid-column: 1 / -1; margin-top: 0; }
+.sub-row .unit-wrap input { margin-top: 0; }
