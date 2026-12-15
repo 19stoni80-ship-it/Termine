@@ -692,7 +692,7 @@ async function openDetail(id) {
       <h3>${esc(eventTitle(ev))}</h3>
       <div class="d-when">📅 ${esc(fmtLong(parseDate(ev.date)))}<br>🕒 ${esc(ev.start)} – ${esc(ev.end)} Uhr</div>
     </header>
-    ${me?.role === 'admin' && ev.type !== 'lager' ? '<div id="calcBox"></div>' : ''}
+    ${me?.role === 'admin' && ev.type !== 'lager' ? '<div id="calcBox"></div><div id="invoiceBox" class="inv-box"></div>' : ''}
     ${isReserved(ev) && me?.role === 'admin' ? `<div class="res-box"><span>Dieser Termin ist nur <b>reserviert</b> und noch nicht fix zugesagt.</span>
       <button type="button" class="primary" id="btnConfirm">✓ Als fix bestätigen</button></div>` : ''}
     ${sections.join('')}${create}${changed}</div>`;
@@ -710,6 +710,7 @@ async function openDetail(id) {
       <ul class="file-list">${list.map(f => fileItem(f, false)).join('')}</ul></div>`);
   }
   if ($('#calcBox')) renderCalcBox(ev);
+  if ($('#invoiceBox')) renderInvoiceBox(ev);
   // Videos des Termins und ggf. der Besichtigung
   let ownMedia = 0;
   const vGroups = [[ev.id, 'Videos']];
@@ -911,6 +912,7 @@ async function openSettings() {
   $('#btnRates').hidden = me?.role !== 'admin';
   $('#btnCompany').hidden = me?.role !== 'admin';
   renderRetention();
+  renderInvoiceCfg();
   $('#btnExport').hidden = me?.role !== 'admin';
   const local = store.get('events', []);
   const lp = await localPhotos();
@@ -1928,3 +1930,285 @@ $('#formCompany').addEventListener('submit', async e => {
   try { company = (await api('PUT', '/api/company', co)).company; $('#dlgCompany').close(); }
   catch (err) { $('#companyError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#companyError').hidden = false; }
 });
+
+/* ---------- Rechnungen (nur Admins) ---------- */
+// Entwurf → Ausstellen (Nummer vom Server, danach unveränderlich, PDF am Server) → bezahlt oder Storno
+const INV_NOTE = 'Vielen Dank für Ihren Auftrag!';
+const invApi = (m, id, sub = '', body) => api(m, `/api/invoices/${encodeURIComponent(id)}${sub}`, body);
+const cents = c => eur((c || 0) / 100);
+const dAt = s => s ? parseDate(s).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+const invState = inv => inv.status === 'entwurf' ? ['entwurf', 'Entwurf'] : inv.kind === 'storno' ? ['storno', 'Storno'] : inv.cancelledBy ? ['storniert', 'Storniert']
+  : inv.paidAt ? ['bezahlt', 'Bezahlt'] : ['offen', 'Offen'];
+const invLabel = inv => `${inv.kind === 'storno' ? 'Storno' : 'Rechnung'} ${inv.no || '(Entwurf)'}`;
+const invItem = inv => { const [cls, txt] = invState(inv);
+  return `<li><button type="button" class="inv-item" data-inv="${esc(inv.id)}"><span class="inv-main">🧾 <b>${esc(invLabel(inv))}</b>
+    <small>${esc([inv.customer || inv.eventTitle, inv.date ? dAt(inv.date) : ''].filter(Boolean).join(' · '))}</small></span>
+    <span class="inv-right"><b class="amt">${cents(inv.grossC)}</b><span class="inv-tag ${cls}">${txt}</span></span></button></li>`; };
+async function renderInvoiceBox(ev) {
+  const box = $('#invoiceBox'); if (!box) return;
+  try {
+    const ids = [ev.id, ev.series && ev.series !== ev.id ? ev.series : null].filter(Boolean);
+    const lists = await Promise.all(ids.map(id => api('GET', `/api/events/${encodeURIComponent(id)}/invoices`).then(r => r.invoices)));
+    if (detailId !== ev.id) return;
+    const list = lists.flat();
+    box.innerHTML = `<div class="followup-title">Rechnungen <span class="lock">🔒 nur Admins</span></div>
+      ${list.length ? `<ul class="inv-list">${list.map(invItem).join('')}</ul>` : ''}
+      <button type="button" class="offer-btn" id="btnInvNew">🧾 Rechnung erstellen</button>`;
+  } catch { box.innerHTML = ''; }
+}
+// Leistungsdatum: Tag des Termins, bei mehrtägigen von erstem bis letztem Tag
+function serviceDateOf(ev) {
+  const days = ev.series ? events.filter(x => x.series === ev.series).map(x => x.date).sort() : [ev.date];
+  return days.length > 1 && days[0] !== days.at(-1) ? `${dAt(days[0])} – ${dAt(days.at(-1))}` : dAt(days[0] || ev.date);
+}
+// Vorschlag aus dem Angebot (eigenes oder der Besichtigung), sonst aus der Kalkulation
+async function invoiceDefaults(ev) {
+  const [r, own, co] = await Promise.all([getRates(), getOffer(ev.id).catch(() => null), getCompany()]);
+  let o = own, c = await getCalc(ev.id).catch(() => null);
+  for (const pid of parentIds(ev)) {
+    if (!o) o = await getOffer(pid).catch(() => null);
+    if (!c) c = await getCalc(pid).catch(() => null);
+  }
+  const calc = { ...calcDefaults(ev, r), ...(c || {}) };
+  const typeName = ev.type === 'besichtigung' ? 'Besichtigung' : typeById(ev.type).name;
+  let items = [];
+  if (o) {
+    const head = `${o.pauschal ? 'Pauschalpreis' : 'Leistungen'} laut Angebot Nr. ${o.no}${o.subject ? `: ${o.subject.replace(/^Angebot\s*/i, '')}` : ''}`;
+    if (o.showItems && !o.pauschal) items = (o.items || []).map(x => ({ text: x.text, price: x.price }));
+    else items = [{ text: head, price: o.net }, ...(o.items || []).map(x => ({ text: x.text, price: 0 }))];
+  } else if (c) items = offerItemsFromCalc(ev, calc, false);
+  return {
+    subject: `Rechnung ${o?.subject ? o.subject.replace(/^Angebot\s*/i, '') : typeName}`.trim(),
+    customer: o?.customer || ev.customer || '', addressLines: o?.addressLines || ev.fromAddress || ev.address || '', customerUid: '',
+    serviceDate: ev.type === 'besichtigung' ? dAt(ev.date) : serviceDateOf(ev), items: items.length ? items : [{ text: '', price: 0 }],
+    taxRate: 20, payDays: 14, note: co.invoiceNote || INV_NOTE, offerNo: o?.no || '',
+  };
+}
+let invCur = null, invEv = null, invReturn = null;
+const invItemRow = (x = {}) => offerItemRow({ text: x.text, price: x.cents !== undefined ? x.cents / 100 : x.price });
+function readInvoice() {
+  const f = $('#formInvoice');
+  return { subject: f.subject.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), customerUid: f.customerUid.value.trim(),
+    serviceDate: f.serviceDate.value.trim(), taxRate: Number(f.taxRate.value), payDays: Math.max(0, Math.round(num(f.payDays.value))), note: f.note.value.trim(),
+    offerNo: invCur?.offerNo || '',
+    items: [...document.querySelectorAll('#invItems .offer-row')].map(r => ({ text: r.querySelector('.oi-text').value.trim(), price: num(r.querySelector('.oi-price').value) })).filter(x => x.text) };
+}
+// Gleiche Rechnung wie am Server: Cent-Beträge
+function invTotals(v) {
+  const netC = (v.items || []).reduce((a, x) => a + (x.cents !== undefined ? x.cents : Math.round(x.price * 100)), 0);
+  const taxC = Math.round(netC * v.taxRate / 100);
+  return { netC, taxC, grossC: netC + taxC };
+}
+function updateInvLive() {
+  const draft = !invCur?.no, v = draft ? readInvoice() : invCur, t = draft ? invTotals(v) : invCur;
+  $('#invLive').innerHTML = `<div class="k-sum"><span>Netto</span><span>${cents(t.netC)}</span></div><div class="k-sum k-mut"><span>+ ${v.taxRate} % USt</span><span>${cents(t.taxC)}</span></div>
+    <div class="k-sum big"><span>${invCur?.kind === 'storno' ? 'Stornobetrag' : 'Rechnungsbetrag'}</span><span>${cents(t.grossC)}</span></div>`;
+  $('#invUidHint').hidden = !(draft && t.grossC > 1000000 && !v.customerUid);
+}
+function fillInvoice(inv, co) {
+  invCur = inv;
+  const f = $('#formInvoice'), draft = !inv.no;
+  for (const k of ['subject', 'customer', 'addressLines', 'customerUid', 'serviceDate', 'note']) f[k].value = inv[k] || '';
+  f.taxRate.value = String(inv.taxRate ?? 20); f.payDays.value = inv.payDays ?? 14;
+  $('#invItems').innerHTML = (inv.items || []).map(invItemRow).join('');
+  $('#invFields').disabled = !draft;
+  $('#invTitle').textContent = draft ? (inv.id ? 'Rechnung (Entwurf)' : 'Rechnung erstellen') : invLabel(inv);
+  $('#invFor').textContent = [invEv ? `${typeById(invEv.type).name}: ${eventTitle(invEv)}, ${parseDate(invEv.date).toLocaleDateString('de-AT')}` : inv.eventTitle,
+    inv.offerNo && draft ? `Vorschlag aus Angebot ${inv.offerNo}` : '', inv.no ? `ausgestellt am ${dAt(inv.date)} von ${inv.issuedBy || ''}` : ''].filter(Boolean).join(' · ');
+  const st = inv.kind === 'storno' ? `Stornorechnung zu Rechnung ${inv.refNo} vom ${dAt(inv.refDate)}.`
+    : inv.cancelledBy ? `Diese Rechnung wurde mit ${inv.cancelledNo} storniert.`
+    : inv.paidAt ? `Bezahlt am ${dAt(inv.paidAt)}.` : inv.no ? 'Ausgestellt, noch nicht bezahlt. Ausgestellte Rechnungen können nicht mehr geändert werden, nur storniert.' : '';
+  $('#invState').textContent = st; $('#invState').hidden = !st;
+  const cw = withDefaults(co); $('#invNoCompany').hidden = !draft || !!(cw.uid && cw.iban && cw.street && cw.city);
+  $('#btnInvDelete').hidden = !draft || !inv.id;
+  for (const b of ['#btnInvPreview', '#btnInvSave', '#btnInvIssue']) $(b).hidden = !draft;
+  $('#btnInvPdf').hidden = draft;
+  $('#btnInvStorno').hidden = draft || inv.kind === 'storno' || !!inv.cancelledBy;
+  $('#btnInvPaid').hidden = draft || inv.kind === 'storno' || !!inv.cancelledBy;
+  $('#btnInvPaid').textContent = inv.paidAt ? 'Doch nicht bezahlt' : '✓ Als bezahlt markieren';
+  $('#invError').hidden = true;
+  updateInvLive();
+}
+async function openInvoice(inv, ev, returnId) {
+  try {
+    const co = await getCompany();
+    invEv = ev || events.find(x => x.id === inv?.eventId) || null; invReturn = returnId || null;
+    if (!inv) inv = await invoiceDefaults(invEv);
+    fillInvoice(inv, co);
+    $('#dlgDetail').close(); $('#dlgInvoices').close();
+    $('#dlgInvoice').showModal();
+  } catch (err) { alert('Rechnung konnte nicht geöffnet werden: ' + err.message); }
+}
+const invFail = err => { $('#invError').textContent = err.message; $('#invError').hidden = false; };
+async function saveInvDraft() {
+  const v = readInvoice();
+  const inv = invCur?.id ? (await invApi('PUT', invCur.id, '', v)).invoice
+    : (await api('POST', `/api/events/${encodeURIComponent(invEv.id)}/invoices`, v)).invoice;
+  invCur = inv; $('#btnInvDelete').hidden = false; $('#invTitle').textContent = 'Rechnung (Entwurf)';
+  return inv;
+}
+// PDF: im gleichen Briefkopf wie das Angebot
+async function buildInvoicePdf(inv, coRaw) {
+  const co = withDefaults(coRaw), storno = inv.kind === 'storno', draft = !inv.no;
+  const d = new SimplePdf(), k = d.W / 789, L = 57 * k, R = 732 * k, green = '#73a04b', grey = '#5b6670', dark = '#1b1f24';
+  const footer = () => {
+    d.line(L, 790, R, 790);
+    const l1 = [co.name, co.street, co.city, co.phone && `Tel. ${co.phone}`, co.email, co.web].filter(Boolean).join(' · ');
+    const l2 = [co.uid && `UID ${co.uid}`, co.fn, co.bank, co.iban && `IBAN ${co.iban}`, co.bic && `BIC ${co.bic}`].filter(Boolean).join(' · ');
+    d.text(d.W / 2, 803, l1, { size: 7.5, color: grey, align: 'center' });
+    d.text(d.W / 2, 814, l2, { size: 7.5, color: grey, align: 'center' });
+    if (d.pages.length > 1 || more) d.text(R, 826, `Seite ${d.pages.length}`, { size: 7.5, color: grey, align: 'right' });
+  };
+  let y = 0, more = false;
+  const need = h => { if (y + h > 770) { more = true; footer(); d.addPage(); y = 60; d.text(L, 40, `${invLabel(inv)} · Fortsetzung`, { size: 9, color: grey }); } };
+  try { const hd = await getHeaderJpeg(); d.image(hd.bytes, hd.w, hd.h, 0, 0, d.W, 239 * k); } catch {}
+  d.text(R, 60 * k, co.name, { font: 'F2', size: 9, color: '#2e3329', align: 'right' });
+  d.text(R, 80 * k, [co.street, co.city].filter(Boolean).join(' · '), { size: 8, color: '#6b7264', align: 'right' });
+  d.text(R, 98 * k, [co.phone, co.email, co.web].filter(Boolean).join(' · '), { size: 8, color: '#6b7264', align: 'right' });
+  d.rect(57 * k, 184 * k, 315 * k, 35 * k, draft ? '#9aa3ab' : storno ? '#b84a4a' : green);
+  d.text((57 + 372) / 2 * k, 206.5 * k, draft ? 'ENTWURF – KEINE RECHNUNG' : storno ? 'STORNORECHNUNG' : 'RECHNUNG', { font: 'F2', size: 9, color: '#ffffff', align: 'center', spacing: 2.6 });
+  // Empfänger
+  y = 222;
+  d.text(L, y - 14, [co.name, co.street, co.city].filter(Boolean).join(', '), { size: 7, color: grey });
+  d.text(L, y, inv.customer || '', { font: 'F2', size: 11 }); y += 15;
+  for (const s of d.wrap(inv.addressLines || '', 250, 'F1', 10)) { d.text(L, y, s, { size: 10 }); y += 13; }
+  if (inv.customerUid) { d.text(L, y, `UID: ${inv.customerUid}`, { size: 10 }); y += 13; }
+  // Rechnungsdaten rechts
+  const date = inv.date || todayIso(), due = new Date(parseDate(date).getTime() + (inv.payDays || 0) * 864e5);
+  const meta = storno
+    ? [['Storno Nr.', inv.no], ['Datum', dAt(date)], ['zu Rechnung', inv.refNo], ['vom', dAt(inv.refDate)]]
+    : [['Rechnung Nr.', inv.no || 'Entwurf'], ['Rechnungsdatum', dAt(date)], ['Leistungsdatum', inv.serviceDate || ''], ['Zahlbar bis', inv.payDays ? due.toLocaleDateString('de-AT') : 'sofort']];
+  let my = 222;
+  for (const [key, v] of meta) {
+    const lines = d.wrap(v || '–', 120, 'F2', 9);
+    d.text(R - 130, my, key, { size: 9, color: grey });
+    lines.forEach((s, i) => d.text(R, my + i * 12, s, { font: 'F2', size: 9, align: 'right' })); my += 12 * lines.length + 2;
+  }
+  y = Math.max(y, my, 262) + 24;
+  d.text(L, y, inv.subject || (storno ? 'Stornorechnung' : 'Rechnung'), { font: 'F2', size: 16 }); y += 24;
+  const intro = storno ? `Hiermit stornieren wir unsere Rechnung Nr. ${inv.refNo} vom ${dAt(inv.refDate)} in voller Höhe. Leistungsdatum der stornierten Rechnung: ${inv.serviceDate || '–'}.`
+    : 'Für unsere Leistungen erlauben wir uns zu verrechnen:';
+  for (const s of d.wrap(intro, R - L)) { d.text(L, y, s, { size: 10 }); y += 14; }
+  y += 10;
+  // Positionen
+  d.rect(L, y - 12, R - L, 20, '#eef2f5');
+  d.text(L + 8, y + 2, 'Leistung', { font: 'F2', size: 10 });
+  d.text(R - 8, y + 2, 'Betrag netto', { font: 'F2', size: 10, align: 'right' });
+  y += 22;
+  for (const it of inv.items || []) {
+    const c = it.cents !== undefined ? it.cents : Math.round((it.price || 0) * 100);
+    const lines = d.wrap(it.text, R - L - 130, 'F1', c ? 10 : 9);
+    need(lines.length * 13 + 6);
+    if (!c) d.text(L + 14, y, '•', { size: 9, color: green });
+    lines.forEach((s, i) => d.text(L + (c ? 8 : 24), y + i * 13, s, { size: c ? 10 : 9, color: c ? dark : grey }));
+    if (c) d.text(R - 8, y, eurPdf(c / 100), { size: 10, align: 'right' });
+    y += lines.length * 13 + 5;
+  }
+  const t = inv.netC !== undefined ? inv : invTotals(inv);
+  y += 6; need(90);
+  d.line(L, y, R, y); y += 16;
+  const sumRow = (key, v) => { d.text(R - 170, y, key, { size: 10, color: grey }); d.text(R - 8, y, v, { size: 10, align: 'right' }); y += 15; };
+  sumRow('Summe netto', eurPdf(t.netC / 100)); sumRow(`+ ${inv.taxRate} % USt`, eurPdf(t.taxC / 100));
+  y += 4;
+  d.rect(R - 250, y - 4, 250, 34, storno ? '#b84a4a' : green);
+  d.text(R - 240, y + 17, storno ? 'Stornobetrag' : 'Rechnungsbetrag', { font: 'F2', size: 11, color: '#ffffff' });
+  d.text(R - 10, y + 18, eurPdf(t.grossC / 100), { font: 'F2', size: 15, color: '#ffffff', align: 'right' });
+  y += 52;
+  // Zahlung und Hinweis
+  const acct = [co.iban && `IBAN ${co.iban}`, co.bic && `BIC ${co.bic}`, co.bank].filter(Boolean).join(', ');
+  const pay = storno ? 'Der Betrag wird mit der stornierten Rechnung verrechnet bzw. rückerstattet.'
+    : `${inv.payDays ? `Bitte überweisen Sie den Rechnungsbetrag bis ${due.toLocaleDateString('de-AT')} ohne Abzug` : 'Der Rechnungsbetrag ist sofort ohne Abzug fällig'}${acct ? ` auf unser Konto ${acct}` : ''}. Bitte geben Sie als Verwendungszweck die Rechnungsnummer ${inv.no || ''} an.`;
+  const text = [pay, storno ? '' : inv.note].filter(Boolean).join('\n\n');
+  const lines = d.wrap(text, R - L); need(lines.length * 14 + 40);
+  for (const s of lines) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
+  y += 18;
+  d.text(L, y, 'Mit freundlichen Grüßen', { size: 10 }); y += 16;
+  d.text(L, y, co.name, { font: 'F2', size: 10 });
+  footer();
+  return d.bytes();
+}
+const invFileName = inv => `${inv.kind === 'storno' ? 'Storno' : 'Rechnung'} ${inv.no || 'Entwurf'} ${String(inv.customer || '').replace(/[\\/:*?"<>|]/g, '')}`.replace(/\s+/g, ' ').trim() + '.pdf';
+// Ausgestellt: PDF vom Server; fehlt es (z. B. Verbindung weg), jetzt erzeugen und einmalig ablegen
+async function invoicePdfFile(inv) {
+  if (!inv.pdf) {
+    const bytes = await buildInvoicePdf(inv, inv.company || {});
+    try { invCur = (await api('PUT', `/api/invoices/${encodeURIComponent(inv.id)}/pdf`, new Blob([bytes], { type: 'application/pdf' }), true)).invoice; }
+    catch (err) { if (err.status !== 409) throw new Error('PDF konnte nicht am Server gespeichert werden: ' + err.message); }
+    if (!invCur?.pdf) return new File([bytes], invFileName(inv), { type: 'application/pdf' });
+  }
+  const r = await fetch(`/api/invoices/${encodeURIComponent(inv.id)}/pdf`, { credentials: 'same-origin' });
+  if (!r.ok) throw new Error('PDF konnte nicht geladen werden');
+  return new File([await r.blob()], invFileName(inv), { type: 'application/pdf' });
+}
+$('#btnInvAddItem').onclick = () => { $('#invItems').insertAdjacentHTML('beforeend', offerItemRow()); $('#invItems .offer-row:last-child .oi-text').focus(); };
+$('#invItems').addEventListener('click', e => { if (e.target.closest('.sub-del')) { e.target.closest('.offer-row').remove(); updateInvLive(); } });
+$('#formInvoice').addEventListener('input', updateInvLive);
+$('#formInvoice').addEventListener('submit', e => e.preventDefault());
+const invBack = () => { $('#dlgInvoice').close(); if (invReturn === 'list') openInvoiceList(); else if (invReturn) openDetail(invReturn); };
+$('#btnInvClose').onclick = invBack;
+$('#btnInvSave').onclick = async () => { try { await saveInvDraft(); invBack(); } catch (err) { invFail(err); } };
+$('#btnInvPreview').onclick = async () => {
+  try { const v = readInvoice(); await deliverPdf(new File([await buildInvoicePdf({ ...v, ...invTotals(v) }, await getCompany())], 'Rechnung Entwurf.pdf', { type: 'application/pdf' }), false); }
+  catch (err) { invFail(err); }
+};
+$('#btnInvDelete').onclick = async () => {
+  if (!invCur?.id || !confirm('Diesen Rechnungsentwurf löschen?')) return;
+  try { await invApi('DELETE', invCur.id); invBack(); } catch (err) { invFail(err); }
+};
+$('#btnInvIssue').onclick = async () => {
+  const v = readInvoice(), t = invTotals(v);
+  if (!(t.grossC > 0)) return invFail(new Error('Der Rechnungsbetrag ist 0 €. Bitte Positionen mit Preis eintragen.'));
+  if (!confirm(`Rechnung über ${cents(t.grossC)} an ${v.customer || 'den Kunden'} jetzt ausstellen?\n\nSie bekommt die nächste Rechnungsnummer und kann danach nicht mehr geändert werden, nur storniert.`)) return;
+  try {
+    const draft = await saveInvDraft();
+    const inv = (await invApi('POST', draft.id, '/issue')).invoice;
+    fillInvoice(inv, await getCompany());
+    await deliverPdf(await invoicePdfFile(inv), matchMedia('(pointer: coarse)').matches);
+  } catch (err) { invFail(err); }
+};
+$('#btnInvPdf').onclick = async () => {
+  try { await deliverPdf(await invoicePdfFile(invCur), matchMedia('(pointer: coarse)').matches); } catch (err) { invFail(err); }
+};
+$('#btnInvPaid').onclick = async () => {
+  try { fillInvoice((await invApi('POST', invCur.id, '/paid', { paid: !invCur.paidAt })).invoice, await getCompany()); } catch (err) { invFail(err); }
+};
+$('#btnInvStorno').onclick = async () => {
+  if (!confirm(`${invLabel(invCur)} über ${cents(invCur.grossC)} stornieren?\n\nDie App stellt dafür eine Stornorechnung mit eigener Nummer aus. Das kann nicht rückgängig gemacht werden.`)) return;
+  try {
+    const st = (await invApi('POST', invCur.id, '/storno')).invoice;
+    fillInvoice(st, await getCompany());
+    await deliverPdf(await invoicePdfFile(st), matchMedia('(pointer: coarse)').matches);
+  } catch (err) { invFail(err); }
+};
+$('#btnInvCompany').onclick = () => { $('#dlgInvoice').close(); $('#btnCompany').click(); };
+$('#detailBody').addEventListener('click', async e => {
+  const ev = events.find(x => x.id === detailId); if (!ev) return;
+  if (e.target.closest('#btnInvNew')) openInvoice(null, ev, ev.id);
+  const b = e.target.closest('#invoiceBox [data-inv]');
+  if (b) { try { openInvoice((await invApi('GET', b.dataset.inv)).invoice, null, ev.id); } catch (err) { alert(err.message); } }
+});
+// Alle Rechnungen
+async function openInvoiceList() {
+  try {
+    const list = (await api('GET', '/api/invoices')).invoices;
+    const open = list.filter(x => invState(x)[0] === 'offen');
+    $('#invSums').innerHTML = `<div class="k-sum"><span>Offen (${open.length})</span><span>${cents(open.reduce((a, x) => a + x.grossC, 0))}</span></div>`;
+    $('#invList').innerHTML = list.map(invItem).join('') || '<li class="hint">Noch keine Rechnungen.</li>';
+    $('#dlgSettings').close();
+    $('#dlgInvoices').showModal();
+  } catch (err) { alert(err.message); }
+}
+$('#btnInvoiceList').onclick = openInvoiceList;
+$('#btnInvListClose').onclick = () => $('#dlgInvoices').close();
+$('#invList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-inv]'); if (!b) return;
+  try { openInvoice((await invApi('GET', b.dataset.inv)).invoice, null, 'list'); } catch (err) { alert(err.message); }
+});
+async function renderInvoiceCfg() {
+  const box = $('#invoiceCfgBox'); box.hidden = me?.role !== 'admin'; if (box.hidden) return;
+  try { const r = await api('GET', '/api/invoice-settings'); $('#invoiceNext').value = r.next; } catch {}
+}
+$('#btnInvoiceNext').onclick = async () => {
+  try { const r = await api('PUT', '/api/invoice-settings', { next: $('#invoiceNext').value.trim() }); $('#invoiceNext').value = r.next; $('#invoiceNextInfo').textContent = `Gespeichert. Die nächste Rechnung bekommt die Nummer ${r.next}.`; }
+  catch (err) { $('#invoiceNextInfo').textContent = err.message; }
+};

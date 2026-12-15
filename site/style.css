@@ -432,3 +432,27 @@ div[hidden] { display: none !important; }
 .file-btn input[type=file] { display: none !important; }
 .keep-hint { font-size: .8rem; color: var(--muted); margin: -2px 0 6px; }
 .no-order-btn { width: 100%; margin: 6px 0 10px; }
+
+/* Rechnungen */
+.inline-row { display: flex; gap: .5rem; align-items: center; }
+.inline-row input { flex: 1; min-width: 0; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+fieldset.plain:disabled input, fieldset.plain:disabled textarea, fieldset.plain:disabled select { background: #f3f5f7; color: #1b1f24; opacity: 1; }
+fieldset.plain:disabled #btnInvAddItem, fieldset.plain:disabled .sub-del { display: none; }
+.inv-box { margin: .8rem 0; }
+.inv-list { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .4rem; }
+.inv-item { display: flex; align-items: center; gap: .6rem; width: 100%; text-align: left; padding: .6rem .7rem; border: 1px solid var(--line, #d8dee4); border-radius: 10px; background: #fff; cursor: pointer; }
+.inv-item .inv-main { flex: 1; min-width: 0; }
+.inv-item .inv-main small { display: block; color: #6b7280; }
+.inv-item b.amt { white-space: nowrap; }
+.inv-tag { font-size: .75rem; font-weight: 600; padding: .15rem .5rem; border-radius: 99px; white-space: nowrap; }
+.inv-tag.entwurf { background: #eef2f5; color: #5b6670; }
+.inv-tag.offen { background: #fff3d6; color: #8a5a00; }
+.inv-tag.bezahlt { background: #e3f1d6; color: #3f6b1f; }
+.inv-tag.storniert, .inv-tag.storno { background: #fbe3e3; color: #a12a2a; }
+#invLive, #invSums { display: block; }
+#invSums { position: static; }
+.inv-box .offer-btn { width: 100%; background: #e9f7ef; border-color: #1f9d55; color: #14693a; font-weight: 700; margin-top: 4px; }
+.inv-item .inv-right { display: flex; flex-direction: column; align-items: flex-end; gap: .25rem; flex: none; }
+.inv-list li { min-width: 0; }
+#dlgInvoices .inv-item { box-sizing: border-box; }

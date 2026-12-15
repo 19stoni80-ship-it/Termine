@@ -13,13 +13,15 @@ const DB_FILE = path.join(DATA, 'db.json');
 const PHOTO_DIR = path.join(DATA, 'photos');
 const VIDEO_DIR = path.join(DATA, 'videos');
 const FILE_DIR = path.join(DATA, 'files');
+const INVOICE_DIR = path.join(DATA, 'invoices');
 const SESSION_DAYS = 60;
 fs.mkdirSync(PHOTO_DIR, { recursive: true });
 fs.mkdirSync(FILE_DIR, { recursive: true });
 fs.mkdirSync(VIDEO_DIR, { recursive: true });
+fs.mkdirSync(INVOICE_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false } };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -437,6 +439,96 @@ async function handle(req, res) {
     if (m === 'DELETE') { delete db.offers[eventId]; save(); return send(res, 200, {}); }
   }
 
+  /* Rechnungen: nur Admins. Entwurf → Ausstellen (Nummer, eingefroren) → bezahlt / Storno.
+     Ausgestellte Rechnungen werden nie geändert oder gelöscht, auch nicht mit dem Termin. */
+  if (p === '/api/invoices' || p === '/api/invoice-settings' || p.startsWith('/api/invoices/') || /^\/api\/events\/[\w-]{1,80}\/invoices$/.test(p)) {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    if (p === '/api/invoice-settings') {
+      if (m === 'GET') return send(res, 200, { next: nextInvoiceNo(false), used: Object.values(db.invoices).filter(x => x.no).length });
+      if (m === 'PUT') {
+        const next = String((await readJson(req)).next || '').trim();
+        if (!/^[A-Za-z0-9 ./_-]{0,24}\d{1,8}$/.test(next)) fail(400, 'Die Nummer muss mit einer Zahl enden, z. B. 2026-0042');
+        if (Object.values(db.invoices).some(x => x.no === next)) fail(409, `Die Nummer ${next} wurde schon verwendet`);
+        db.invoiceCfg.next = next; save();
+        return send(res, 200, { next });
+      }
+    }
+    if (p === '/api/invoices' && m === 'GET') return send(res, 200, { invoices: Object.values(db.invoices).sort((a, b) => b.created - a.created) });
+    if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/invoices$/))) {
+      const eventId = r[1], ev = db.events[eventId];
+      if (m === 'GET') return send(res, 200, { invoices: Object.values(db.invoices).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created) });
+      if (m === 'POST') {
+        if (!ev) fail(404, 'Termin nicht gefunden');
+        const id = newId();
+        db.invoices[id] = { id, eventId, status: 'entwurf', kind: 'rechnung', ...cleanInvoice(await readJson(req)),
+          eventTitle: String(ev.customer || ev.title || '').slice(0, 200), eventDate: ev.date, created: now(), by: me.name };
+        save(); return send(res, 200, { invoice: db.invoices[id] });
+      }
+    }
+    if ((r = p.match(/^\/api\/invoices\/([\w-]{1,80})(?:\/(issue|pdf|paid|storno))?$/))) {
+      const inv = db.invoices[r[1]]; if (!inv) fail(404, 'Rechnung nicht gefunden');
+      const draft = inv.status === 'entwurf';
+      if (!r[2] && m === 'GET') return send(res, 200, { invoice: inv });
+      if (!r[2] && m === 'PUT') {
+        if (!draft) fail(409, 'Eine ausgestellte Rechnung kann nicht mehr geändert werden. Bitte stornieren und neu ausstellen.');
+        Object.assign(inv, cleanInvoice(await readJson(req)), { updated: now(), by: me.name }); save();
+        return send(res, 200, { invoice: inv });
+      }
+      if (!r[2] && m === 'DELETE') {
+        if (!draft) fail(409, 'Eine ausgestellte Rechnung kann nicht gelöscht werden. Bitte stornieren.');
+        delete db.invoices[inv.id]; save(); return send(res, 200, {});
+      }
+      if (r[2] === 'issue' && m === 'POST') {
+        if (!draft) fail(409, 'Diese Rechnung ist schon ausgestellt');
+        if (!(inv.grossC > 0)) fail(400, 'Der Rechnungsbetrag ist 0 €. Bitte Positionen mit Preis eintragen.');
+        if (inv.grossC > 40000 && !(inv.customer && inv.addressLines)) fail(400, 'Ab 400 € brutto müssen Name und Anschrift des Kunden auf der Rechnung stehen.');
+        if (!inv.serviceDate) fail(400, 'Bitte das Leistungsdatum eintragen.');
+        if (inv.taxRate === 0 && !inv.note) fail(400, 'Bei 0 % Umsatzsteuer muss im Hinweis der Grund stehen.');
+        const co = companyNow();
+        if (!co.name || !co.street || !co.city || !co.uid) fail(400, 'Bitte zuerst unter ⚙︎ → Firmendaten Name, Anschrift und UID-Nummer eintragen.');
+        issueInvoice(inv, me); save();
+        return send(res, 200, { invoice: inv });
+      }
+      if (r[2] === 'storno' && m === 'POST') {
+        if (draft || inv.kind !== 'rechnung') fail(409, 'Nur ausgestellte Rechnungen können storniert werden');
+        if (inv.cancelledBy) fail(409, 'Diese Rechnung ist schon storniert');
+        const id = newId();
+        const st = { ...inv, id, kind: 'storno', status: 'entwurf', refId: inv.id, refNo: inv.no, refDate: inv.date,
+          items: inv.items.map(x => ({ ...x, cents: -x.cents })), netC: -inv.netC, taxC: -inv.taxC, grossC: -inv.grossC,
+          subject: 'Stornorechnung', pdf: false, paidAt: null, created: now(), by: me.name };
+        delete st.no; delete st.cancelledBy; delete st.cancelledNo;
+        issueInvoice(st, me);
+        db.invoices[id] = st; inv.cancelledBy = id; inv.cancelledNo = st.no; save();
+        return send(res, 200, { invoice: st, original: inv });
+      }
+      if (r[2] === 'paid' && m === 'POST') {
+        if (draft || inv.kind !== 'rechnung') fail(409, 'Nur ausgestellte Rechnungen können als bezahlt markiert werden');
+        const b = await readJson(req);
+        inv.paidAt = b.paid ? (/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? b.date : viennaDay()) : null; save();
+        return send(res, 200, { invoice: inv });
+      }
+      if (r[2] === 'pdf') {
+        const file = path.join(INVOICE_DIR, inv.id + '.pdf');
+        if (m === 'GET') {
+          if (!inv.pdf || !fs.existsSync(file)) fail(404, 'PDF noch nicht gespeichert');
+          const name = `${inv.kind === 'storno' ? 'Storno' : 'Rechnung'} ${inv.no}.pdf`.replace(/[^\w .-]/g, '_');
+          return send(res, 200, fs.readFileSync(file), { 'Content-Type': 'application/pdf', 'X-Content-Type-Options': 'nosniff',
+            'Content-Disposition': `${url.searchParams.get('download') ? 'attachment' : 'inline'}; filename="${name}"` });
+        }
+        if (m === 'PUT') {
+          // Das PDF der ausgestellten Rechnung wird einmal abgelegt und danach nie überschrieben
+          if (draft) fail(409, 'Erst ausstellen');
+          if (inv.pdf) fail(409, 'Das PDF ist schon gespeichert');
+          const buf = await readBody(req, 10 * 1024 * 1024);
+          if (buf.length < 5 || buf.subarray(0, 5).toString('latin1') !== '%PDF-') fail(400, 'Nur PDF-Dateien');
+          fs.writeFileSync(file, buf, { flag: 'wx' });
+          inv.pdf = true; save();
+          return send(res, 200, { invoice: inv });
+        }
+      }
+    }
+  }
+
   /* PDF-Dateien */
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/files$/))) {
     const eventId = r[1];
@@ -489,6 +581,44 @@ function cleanCalc(b) {
   }
   if (Array.isArray(b.subs)) out.subs = b.subs.slice(0, 20).map(x => ({ name: String(x?.name || '').slice(0, 100), cost: Number.isFinite(Number(x?.cost)) ? Math.round(Number(x.cost) * 100) / 100 : 0 }));
   return out;
+}
+
+/* ---------- Rechnungen ---------- */
+const INVOICE_KEYS = ['customer', 'addressLines', 'customerUid', 'subject', 'serviceDate', 'note', 'offerNo'];
+const TAX_RATES = [20, 13, 10, 0];
+// Beträge in Cent, damit nie Rundungsfehler entstehen
+function cleanInvoice(b) {
+  const out = cleanTexts(b, INVOICE_KEYS);
+  out.items = (Array.isArray(b?.items) ? b.items : []).slice(0, 40).map(x => ({
+    text: String(x?.text || '').slice(0, 300).trim(),
+    cents: Number.isFinite(Number(x?.price)) ? Math.round(Number(x.price) * 100) : 0 })).filter(x => x.text);
+  out.taxRate = TAX_RATES.includes(Number(b?.taxRate)) ? Number(b.taxRate) : 20;
+  out.payDays = Math.min(90, Math.max(0, Math.round(Number(b?.payDays)) || 0));
+  out.netC = out.items.reduce((a, x) => a + x.cents, 0);
+  out.taxC = Math.round(out.netC * out.taxRate / 100);
+  out.grossC = out.netC + out.taxC;
+  return out;
+}
+const viennaDay = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'Europe/Vienna' });
+// Nächste Nummer: eingestellt oder z. B. 2026-0001; neues Jahr → wieder bei 1
+function nextInvoiceNo(take) {
+  const year = viennaDay().slice(0, 4);
+  let next = db.invoiceCfg.next || `${year}-0001`;
+  const ym = next.match(/^(.*?)(20\d\d)(\D+)(\d+)$/);
+  if (ym && ym[2] < year) next = `${ym[1]}${year}${ym[3]}${'1'.padStart(ym[4].length, '0')}`;
+  while (Object.values(db.invoices).some(x => x.no === next)) next = bumpNo(next);
+  if (take) db.invoiceCfg.next = bumpNo(next);
+  return next;
+}
+// Wie in der App: leere Felder mit den Firmendaten aus dem Briefkopf füllen
+const COMPANY_DEFAULTS = { name: 'Eder & Steiner GmbH', street: 'Obersdorferstraße 5', city: '2201 Seyring, Österreich', phone: '+43 660 977 81 57', email: 'office@es-gmbh.at', web: 'www.es-gmbh.at' };
+const companyNow = () => { const out = { ...COMPANY_DEFAULTS }; for (const [k, v] of Object.entries(db.company || {})) if (v) out[k] = v; return out; };
+const bumpNo = no => no.replace(/(\d+)$/, d => String(Number(d) + 1).padStart(d.length, '0'));
+function issueInvoice(inv, me) {
+  inv.no = nextInvoiceNo(true);
+  inv.date = viennaDay();
+  inv.company = cleanTexts(companyNow(), ['name', 'street', 'city', 'phone', 'email', 'web', 'uid', 'fn', 'bank', 'iban', 'bic']);
+  inv.status = 'ausgestellt'; inv.issued = now(); inv.issuedBy = me.name; inv.pdf = false;
 }
 
 /* ---------- Wer darf welchen Termin sehen ---------- */

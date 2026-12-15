@@ -181,6 +181,13 @@
         <button type="button" id="btnCompany">Firmendaten für Angebote</button>
       </div>
     </fieldset>
+    <fieldset id="invoiceCfgBox" hidden>
+      <legend>Rechnungen</legend>
+      <label>Nächste Rechnungsnummer<span class="inline-row"><input type="text" id="invoiceNext" maxlength="32" placeholder="2026-0001">
+        <button type="button" id="btnInvoiceNext">Speichern</button></span></label>
+      <p class="hint" id="invoiceNextInfo">Die App zählt danach lückenlos weiter. Trag hier die Nummer ein, die eure nächste Rechnung bekommen soll.</p>
+      <button type="button" id="btnInvoiceList">🧾 Alle Rechnungen</button>
+    </fieldset>
     <fieldset id="retentionBox" hidden>
       <legend>Fotos und Videos automatisch löschen</legend>
       <p class="hint">Videos 3 Monate, Fotos 12 Monate nach dem Hochladen, frühestens nach dem Einsatztag. Solange ein Folgetermin reserviert ist, bleibt alles. Besichtigungen ohne Auftrag: 30 Tage nach der Besichtigung, oder sofort mit dem Knopf „Kein Auftrag“.</p>
@@ -291,6 +298,56 @@
       <button type="button" id="btnOfferDownload">⬇️ PDF herunterladen</button>
       <button type="button" id="btnOfferShare" class="primary" hidden>📤 PDF teilen</button>
     </div>
+  </form>
+</dialog>
+
+<!-- Rechnung (nur Admins): Entwurf bearbeiten, ausstellen, danach nur noch ansehen -->
+<dialog id="dlgInvoice">
+  <form id="formInvoice" method="dialog">
+    <h3 id="invTitle">Rechnung erstellen</h3>
+    <p class="hint" id="invFor"></p>
+    <p class="d-warn" id="invState" hidden></p>
+    <p class="hint warn" id="invNoCompany" hidden>Vor dem Ausstellen fehlen noch Angaben in den Firmendaten (UID-Nummer, Bankverbindung). <button type="button" id="btnInvCompany">Firmendaten öffnen</button></p>
+    <fieldset id="invFields" class="plain">
+      <label>Betreff<input type="text" name="subject" maxlength="200"></label>
+      <label>Kunde<input type="text" name="customer" maxlength="200"></label>
+      <label>Anschrift des Kunden<textarea name="addressLines" rows="2" maxlength="400"></textarea></label>
+      <label>UID-Nummer des Kunden (nur bei Firmen)<input type="text" name="customerUid" maxlength="40" placeholder="ATU…"></label>
+      <label>Leistungsdatum<input type="text" name="serviceDate" maxlength="100" placeholder="z. B. 15.12.2026 oder 15.12. – 18.12.2026"></label>
+      <div class="d-label">Positionen (Beträge netto)</div>
+      <div id="invItems" class="offer-items"></div>
+      <button type="button" id="btnInvAddItem">+ Position</button>
+      <p class="hint">Eine Position ohne Betrag erscheint als Beschreibung ohne Preis.</p>
+      <div class="job-row">
+        <label>Umsatzsteuer<select name="taxRate"><option value="20">20 %</option><option value="13">13 %</option><option value="10">10 %</option><option value="0">0 % (Grund im Hinweis)</option></select></label>
+        <label>Zahlbar in (Tagen)<input type="number" name="payDays" min="0" max="90" class="num"></label>
+      </div>
+      <label>Hinweis auf der Rechnung<textarea name="note" rows="2" maxlength="2000"></textarea></label>
+    </fieldset>
+    <div class="calc-live" id="invLive"></div>
+    <p class="hint warn" id="invUidHint" hidden>Bei Firmenkunden muss ab 10.000 € brutto auch deren UID-Nummer auf der Rechnung stehen.</p>
+    <p id="invError" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="btnInvClose">Schließen</button>
+      <button type="button" id="btnInvDelete" class="danger">Entwurf löschen</button>
+      <span class="spacer"></span>
+      <button type="button" id="btnInvPreview">👁 Vorschau</button>
+      <button type="button" id="btnInvSave">Entwurf speichern</button>
+      <button type="button" id="btnInvIssue" class="primary">✓ Ausstellen</button>
+      <button type="button" id="btnInvStorno" class="danger">Stornieren</button>
+      <button type="button" id="btnInvPaid"></button>
+      <button type="button" id="btnInvPdf" class="primary">📄 PDF</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Alle Rechnungen (nur Admins) -->
+<dialog id="dlgInvoices">
+  <form method="dialog">
+    <h3>Alle Rechnungen</h3>
+    <div id="invSums" class="calc-live"></div>
+    <ul id="invList" class="inv-list"></ul>
+    <div class="actions"><span class="spacer"></span><button type="button" id="btnInvListClose">Schließen</button></div>
   </form>
 </dialog>
 
