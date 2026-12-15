@@ -268,3 +268,23 @@ a.d-action.route { justify-content: center; }
   #dlgDetail > .actions { display: grid; grid-template-columns: 1fr 1fr; }
   #dlgDetail > .actions .spacer { display: none; }
 }
+
+/* ---------- Reserviert (noch nicht fix) ---------- */
+.res-badge { display: inline-block; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; padding: 1px 7px; margin-right: 4px;
+  border-radius: 10px; border: 1.5px dashed #8a4b00; color: #8a4b00; background: #fff4e5; vertical-align: middle; }
+.event.reserved, .tg-ev.reserved { border-style: dashed; border-left-style: dashed;
+  background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgba(0,0,0,.045) 8px 16px); }
+.event.reserved .title, .event.reserved .time { opacity: .8; }
+.tg-ev.reserved { opacity: .85; }
+.month .chip.reserved { background: repeating-linear-gradient(135deg, var(--c) 0 6px, color-mix(in srgb, var(--c) 60%, white) 6px 12px); }
+.res-box { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; margin-bottom: 10px; border-radius: 10px;
+  border: 1.5px dashed #c77700; background: #fff8ec; color: #5c3700; }
+.res-box button { margin-left: auto; }
+.status-field { margin: 6px 0 10px; }
+.seg { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: max-content; max-width: 100%; }
+.seg label { margin: 0; display: block; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: block; padding: 8px 16px; cursor: pointer; font-weight: 600; background: var(--card); }
+.seg label + label span { border-left: 1px solid var(--line); }
+.seg input:checked + span { background: var(--primary); color: #fff; }
+.seg input[value=reserviert]:checked + span { background: #c77700; }

@@ -59,6 +59,8 @@ const ALL_FIELDS = Object.keys(FIELDS);
 const mapUrl = a => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
 const routeUrl = (a, b) => `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(a)}&destination=${encodeURIComponent(b)}`;
 // Mitarbeiter eines Termins (ältere Termine hatten nur eine Person)
+const isReserved = ev => ev.status === 'reserviert';
+const resCls = ev => isReserved(ev) ? ' reserved' : '';
 const staff = ev => Array.isArray(ev.people) && ev.people.length ? ev.people : (ev.person ? [ev.person] : []);
 function eventTitle(ev) {
   if (ev.customer) return ev.customer;
@@ -137,7 +139,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 
 function filtered() {
   const p = $('#filterPerson').value, t = $('#filterType').value;
-  return events.filter(e => (!p || staff(e).includes(p)) && (!t || e.type === t));
+  return events.filter(e => (!p || staff(e).includes(p)) && (!t || (t === '_reserviert' ? isReserved(e) : e.type === t)));
 }
 function eventsOn(iso, list) {
   return list.filter(e => e.date === iso).sort((a, b) => a.start.localeCompare(b.start));
@@ -154,7 +156,7 @@ function refreshSelects() {
   const people = settings.people.map(p => [p, p]);
   const types = TYPES.map(t => [t.id, t.name]);
   fillSelect($('#filterPerson'), people, 'Alle Mitarbeiter');
-  fillSelect($('#filterType'), types, 'Alle Terminarten');
+  fillSelect($('#filterType'), [['_reserviert', '? Nur reservierte'], ...types], 'Alle Terminarten');
   fillSelect($('#formEvent').type, types);
 }
 
@@ -163,9 +165,9 @@ function eventHtml(ev) {
   const t = typeById(ev.type);
   const title = eventTitle(ev);
   const meta = [staff(ev).join(', '), eventPlace(ev), ev.photos ? `📷 ${ev.photos}` : '', ev.files ? `📄 ${ev.files}` : ''].filter(Boolean).join(' · ');
-  return `<button class="event" style="--c:${t.color}" data-id="${esc(ev.id)}">
+  return `<button class="event${resCls(ev)}" style="--c:${t.color}" data-id="${esc(ev.id)}">
     <span class="time">${esc(ev.start)}–${esc(ev.end)}</span>
-    <span class="info"><span class="badge" style="--c:${t.color}">${esc(t.name)}</span>
+    <span class="info">${isReserved(ev) ? '<span class="res-badge">Reserviert</span>' : ''}<span class="badge" style="--c:${t.color}">${esc(t.name)}</span>
       <span class="title">${esc(title)}</span><div class="meta">${esc(meta)}</div></span>
   </button>`;
 }
@@ -203,7 +205,7 @@ function render() {
       const max = DESK.matches ? 4 : 3;
       const chips = evs.slice(0, max).map(ev => {
         const t = typeById(ev.type);
-        return `<span class="chip" style="--c:${t.color}">${esc(ev.start)} ${esc(eventTitle(ev))}</span>`;
+        return `<span class="chip${resCls(ev)}" style="--c:${t.color}">${isReserved(ev) ? '? ' : ''}${esc(ev.start)} ${esc(eventTitle(ev))}</span>`;
       }).join('');
       html += `<button class="cell ${d.getMonth() !== cursor.getMonth() ? 'other' : ''} ${iso === todayIso() ? 'today' : ''}" data-date="${iso}">
         <span class="num">${d.getDate()}</span>${chips}${evs.length > max ? `<div class="more">+${evs.length - max} weitere</div>` : ''}</button>`;
@@ -256,6 +258,7 @@ function openForm(ev, preset = {}) {
   const base = ev || { type: TYPES[0].id, date: isoDate(cursor), start: '08:00', end: '09:00',
     people: settings.me && settings.people.includes(settings.me) ? [settings.me] : [], ...preset };
   for (const k of ['type', 'date', 'start', 'end', 'note']) form[k].value = base[k] || '';
+  form.status.value = base.status || '';
   renderStaff(ev ? staff(ev) : base.people);
   form.querySelector('.extra').innerHTML = '';
   updateExtraFields();
@@ -296,6 +299,7 @@ form.addEventListener('submit', async e => {
   const t = typeById(form.type.value);
   const data = {};
   for (const k of ['type', 'date', 'start', 'end', 'note']) data[k] = form[k].value.trim();
+  data.status = form.status.value;
   data.people = checkedStaff();
   data.person = data.people[0]; // für ältere Versionen
   const own = t.fields.map(([k]) => k);
@@ -500,10 +504,12 @@ async function openDetail(id) {
   const changed = ev.updatedBy ? `<div class="d-foot">Zuletzt geändert von ${esc(ev.updatedBy)}, ${esc(new Date(ev.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}</div>` : '';
   $('#detailBody').innerHTML = `<div class="detail" style="--c:${t.color}">
     <header class="d-head">
-      <span class="badge" style="--c:${t.color}">${esc(t.name)}</span>
+      <span class="badge" style="--c:${t.color}">${esc(t.name)}</span>${isReserved(ev) ? ' <span class="res-badge">Reserviert</span>' : ''}
       <h3>${esc(eventTitle(ev))}</h3>
       <div class="d-when">📅 ${esc(fmtLong(parseDate(ev.date)))}<br>🕒 ${esc(ev.start)} – ${esc(ev.end)} Uhr</div>
     </header>
+    ${isReserved(ev) ? `<div class="res-box"><span>Dieser Termin ist nur <b>reserviert</b> und noch nicht fix zugesagt.</span>
+      <button type="button" class="primary" id="btnConfirm">✓ Als fix bestätigen</button></div>` : ''}
     ${sections.join('')}${create}${changed}</div>`;
   $('#dlgDetail').showModal();
   // PDF-Dateien des Termins und ggf. der Besichtigung
@@ -552,7 +558,15 @@ function followUpPreset(visit, type) {
   }
   return p;
 }
-$('#detailBody').addEventListener('click', e => {
+$('#detailBody').addEventListener('click', async e => {
+  if (e.target.closest('#btnConfirm')) {
+    const ev = events.find(x => x.id === detailId); if (!ev) return;
+    try {
+      const saved = (await api('PUT', '/api/events/' + encodeURIComponent(ev.id), { ...ev, status: '' })).event;
+      events[events.findIndex(x => x.id === ev.id)] = saved; cacheData(); render(); openDetail(ev.id);
+    } catch (err) { alert('Bestätigen hat nicht geklappt: ' + err.message); }
+    return;
+  }
   const img = e.target.closest('[data-photo]');
   if (img) return showPhoto(img.src);
   const link = e.target.closest('.ev-link');
@@ -899,9 +913,9 @@ function timeGridHtml(columns, list) {
       const w = 100 / lanes;
       const place = eventPlace(ev);
       const h = Math.max(bottom - top - 2, 20);
-      return `<button class="tg-ev event-tile ${h < 60 ? 'short' : ''}" data-id="${esc(ev.id)}" style="--c:${t.color};top:${top}px;height:${h}px;left:calc(${lane * w}% + 2px);width:calc(${w}% - 4px)" title="${esc(t.name)} · ${esc(eventTitle(ev))}">
+      return `<button class="tg-ev event-tile ${h < 60 ? 'short' : ''}${resCls(ev)}" data-id="${esc(ev.id)}" style="--c:${t.color};top:${top}px;height:${h}px;left:calc(${lane * w}% + 2px);width:calc(${w}% - 4px)" title="${esc(t.name)} · ${esc(eventTitle(ev))}">
         <span class="tg-time">${esc(ev.start)}–${esc(ev.end)}</span>
-        <span class="tg-title">${esc(eventTitle(ev))}</span>
+        <span class="tg-title">${isReserved(ev) ? '<span class="res-badge">Reserviert</span> ' : ''}${esc(eventTitle(ev))}</span>
         <span class="tg-meta">${esc(t.name)}${c.showPerson ? ' · ' + esc(staff(ev).join(', ')) : staff(ev).length > 1 ? ' · mit ' + esc(staff(ev).filter(n => n !== c.person).join(', ')) : ''}</span>
         ${place ? `<span class="tg-meta">${esc(place)}</span>` : ''}
       </button>`;
