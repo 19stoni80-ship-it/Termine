@@ -1944,10 +1944,14 @@ const invItem = inv => { const [cls, txt] = invState(inv);
   return `<li><button type="button" class="inv-item" data-inv="${esc(inv.id)}"><span class="inv-main">🧾 <b>${esc(invLabel(inv))}</b>
     <small>${esc([inv.customer || inv.eventTitle, inv.date ? dAt(inv.date) : ''].filter(Boolean).join(' · '))}</small></span>
     <span class="inv-right"><b class="amt">${cents(inv.grossC)}</b><span class="inv-tag ${cls}">${txt}</span></span></button></li>`; };
+// Alle Tage eines mehrtägigen Auftrags, damit nichts doppelt verrechnet wird
+const seriesIds = ev => ev.series ? [...new Set([ev.series, ...events.filter(x => x.series === ev.series).map(x => x.id), ev.id])] : [ev.id];
+const activeInvoices = async ev => (await Promise.all(seriesIds(ev).map(id => api('GET', `/api/events/${encodeURIComponent(id)}/invoices`).then(r => r.invoices))))
+  .flat().filter(x => x.kind === 'rechnung' && !x.cancelledBy);
 async function renderInvoiceBox(ev) {
   const box = $('#invoiceBox'); if (!box) return;
   try {
-    const ids = [ev.id, ev.series && ev.series !== ev.id ? ev.series : null].filter(Boolean);
+    const ids = seriesIds(ev);
     const lists = await Promise.all(ids.map(id => api('GET', `/api/events/${encodeURIComponent(id)}/invoices`).then(r => r.invoices)));
     if (detailId !== ev.id) return;
     const list = lists.flat();
@@ -2039,6 +2043,13 @@ async function openInvoice(inv, ev, returnId) {
     $('#dlgInvoice').showModal();
   } catch (err) { alert('Rechnung konnte nicht geöffnet werden: ' + err.message); }
 }
+// Während einer Anfrage alle Knöpfe sperren, damit nichts doppelt ausgestellt wird
+let invBusy = false;
+const invLock = fn => async () => {
+  if (invBusy) return; invBusy = true;
+  const btns = [...document.querySelectorAll('#dlgInvoice .actions button')]; btns.forEach(b => { b.disabled = true; });
+  try { await fn(); } finally { invBusy = false; btns.forEach(b => { b.disabled = false; }); }
+};
 const invFail = err => { $('#invError').textContent = err.message; $('#invError').hidden = false; };
 async function saveInvDraft() {
   const v = readInvoice();
@@ -2074,14 +2085,14 @@ async function buildInvoicePdf(inv, coRaw) {
   for (const s of d.wrap(inv.addressLines || '', 250, 'F1', 10)) { d.text(L, y, s, { size: 10 }); y += 13; }
   if (inv.customerUid) { d.text(L, y, `UID: ${inv.customerUid}`, { size: 10 }); y += 13; }
   // Rechnungsdaten rechts
-  const date = inv.date || todayIso(), due = new Date(parseDate(date).getTime() + (inv.payDays || 0) * 864e5);
+  const date = inv.date || todayIso(), due = parseDate(date); due.setDate(due.getDate() + (inv.payDays || 0));
   const meta = storno
     ? [['Storno Nr.', inv.no], ['Datum', dAt(date)], ['zu Rechnung', inv.refNo], ['vom', dAt(inv.refDate)]]
     : [['Rechnung Nr.', inv.no || 'Entwurf'], ['Rechnungsdatum', dAt(date)], ['Leistungsdatum', inv.serviceDate || ''], ['Zahlbar bis', inv.payDays ? due.toLocaleDateString('de-AT') : 'sofort']];
   let my = 222;
   for (const [key, v] of meta) {
-    const lines = d.wrap(v || '–', 120, 'F2', 9);
-    d.text(R - 130, my, key, { size: 9, color: grey });
+    const lines = d.wrap(v || '–', 105, 'F2', 9);
+    d.text(R - 185, my, key, { size: 9, color: grey });
     lines.forEach((s, i) => d.text(R, my + i * 12, s, { font: 'F2', size: 9, align: 'right' })); my += 12 * lines.length + 2;
   }
   y = Math.max(y, my, 262) + 24;
@@ -2180,10 +2191,17 @@ $('#btnInvStorno').onclick = async () => {
     await deliverPdf(await invoicePdfFile(st), matchMedia('(pointer: coarse)').matches);
   } catch (err) { invFail(err); }
 };
+for (const id of ['#btnInvSave', '#btnInvPreview', '#btnInvDelete', '#btnInvIssue', '#btnInvPdf', '#btnInvPaid', '#btnInvStorno']) { const b = $(id), fn = b.onclick; b.onclick = invLock(fn); }
 $('#btnInvCompany').onclick = () => { $('#dlgInvoice').close(); $('#btnCompany').click(); };
 $('#detailBody').addEventListener('click', async e => {
   const ev = events.find(x => x.id === detailId); if (!ev) return;
-  if (e.target.closest('#btnInvNew')) openInvoice(null, ev, ev.id);
+  if (e.target.closest('#btnInvNew')) {
+    try {
+      const have = await activeInvoices(ev);
+      if (have.length && !confirm(`Für diesen Auftrag gibt es schon: ${have.map(x => `${invLabel(x)} (${cents(x.grossC)})`).join(', ')}.\n\nTrotzdem eine weitere Rechnung erstellen?`)) return;
+    } catch {}
+    openInvoice(null, ev, ev.id);
+  }
   const b = e.target.closest('#invoiceBox [data-inv]');
   if (b) { try { openInvoice((await invApi('GET', b.dataset.inv)).invoice, null, ev.id); } catch (err) { alert(err.message); } }
 });

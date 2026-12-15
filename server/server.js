@@ -32,6 +32,13 @@ function save() {
     fs.renameSync(tmp, DB_FILE);
   }, 50);
 }
+// Sofort schreiben (z. B. nach Vergabe einer Rechnungsnummer)
+function saveNow() {
+  clearTimeout(saveTimer);
+  const tmp = DB_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db));
+  fs.renameSync(tmp, DB_FILE);
+}
 const newId = () => crypto.randomUUID();
 const now = () => Date.now();
 
@@ -450,7 +457,7 @@ async function handle(req, res) {
         if (!/^[A-Za-z0-9 ./_-]{0,24}\d{1,8}$/.test(next)) fail(400, 'Die Nummer muss mit einer Zahl enden, z. B. 2026-0042');
         if (Object.values(db.invoices).some(x => x.no === next)) fail(409, `Die Nummer ${next} wurde schon verwendet`);
         db.invoiceCfg.next = next; save();
-        return send(res, 200, { next });
+        return send(res, 200, { next: nextInvoiceNo(false) });
       }
     }
     if (p === '/api/invoices' && m === 'GET') return send(res, 200, { invoices: Object.values(db.invoices).sort((a, b) => b.created - a.created) });
@@ -486,7 +493,7 @@ async function handle(req, res) {
         if (inv.taxRate === 0 && !inv.note) fail(400, 'Bei 0 % Umsatzsteuer muss im Hinweis der Grund stehen.');
         const co = companyNow();
         if (!co.name || !co.street || !co.city || !co.uid) fail(400, 'Bitte zuerst unter ⚙︎ → Firmendaten Name, Anschrift und UID-Nummer eintragen.');
-        issueInvoice(inv, me); save();
+        issueInvoice(inv, me); saveNow();
         return send(res, 200, { invoice: inv });
       }
       if (r[2] === 'storno' && m === 'POST') {
@@ -498,7 +505,7 @@ async function handle(req, res) {
           subject: 'Stornorechnung', pdf: false, paidAt: null, created: now(), by: me.name };
         delete st.no; delete st.cancelledBy; delete st.cancelledNo;
         issueInvoice(st, me);
-        db.invoices[id] = st; inv.cancelledBy = id; inv.cancelledNo = st.no; save();
+        db.invoices[id] = st; inv.cancelledBy = id; inv.cancelledNo = st.no; saveNow();
         return send(res, 200, { invoice: st, original: inv });
       }
       if (r[2] === 'paid' && m === 'POST') {
@@ -521,8 +528,10 @@ async function handle(req, res) {
           if (inv.pdf) fail(409, 'Das PDF ist schon gespeichert');
           const buf = await readBody(req, 10 * 1024 * 1024);
           if (buf.length < 5 || buf.subarray(0, 5).toString('latin1') !== '%PDF-') fail(400, 'Nur PDF-Dateien');
-          fs.writeFileSync(file, buf, { flag: 'wx' });
-          inv.pdf = true; save();
+          // Erst ganz schreiben, dann umbenennen; eine halbe Datei von früher wird ersetzt
+          fs.writeFileSync(file + '.tmp', buf);
+          fs.renameSync(file + '.tmp', file);
+          inv.pdf = true; saveNow();
           return send(res, 200, { invoice: inv });
         }
       }
