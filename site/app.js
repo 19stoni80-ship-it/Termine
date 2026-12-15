@@ -1478,7 +1478,7 @@ async function openOffer() {
     $('#offerTitle').textContent = saved ? `Angebot ${saved.no}` : 'Angebot erstellen';
     $('#offerFor').textContent = `${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}`
       + (saved ? ` · zuletzt gespeichert von ${saved.by || ''}` : ' · Vorschlag aus der Kalkulation');
-    $('#offerNoCompany').hidden = !!(co.name && co.street);
+    $('#offerNoCompany').hidden = !!(co.uid && co.iban);
     // Kalkulation seit dem Speichern geändert? Dann Hinweis und Knopf zum Übernehmen
     const calcNet = calcTotals(offerCalc).net, was = saved ? num(saved.calcNet ?? saved.net) : calcNet;
     const pauschalChanged = !!saved && !!saved.pauschal !== offerCalc.agreedNet > 0;
@@ -1493,20 +1493,35 @@ async function openOffer() {
     $('#dlgOffer').showModal();
   } catch (err) { alert('Angebot konnte nicht geöffnet werden: ' + err.message); }
 }
-// Logo als JPEG für das PDF (weißer Hintergrund)
-let logoJpeg = null;
-async function getLogoJpeg() {
-  if (logoJpeg) return logoJpeg;
+// Briefkopf: Verlauf, Kreise und Logo als ein Bild; Texte kommen als echter PDF-Text darüber
+const COMPANY_DEFAULTS = { name: 'Eder & Steiner GmbH', street: 'Obersdorferstraße 5', city: '2201 Seyring, Österreich',
+  phone: '+43 660 977 81 57', email: 'office@es-gmbh.at', web: 'www.es-gmbh.at' };
+const withDefaults = co => { const out = { ...COMPANY_DEFAULTS }; for (const [k, v] of Object.entries(co || {})) if (v) out[k] = v; return out; };
+let headJpeg = null;
+async function getHeaderJpeg() {
+  if (headJpeg) return headJpeg;
   const img = new Image(); img.src = 'logo-header.png'; await img.decode();
-  const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
-  const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0);
+  const S = 3, cv = document.createElement('canvas'); cv.width = 789 * S; cv.height = 239 * S;
+  const g = cv.getContext('2d'); g.scale(S, S);
+  const bg = g.createLinearGradient(0, 0, 789, 239); bg.addColorStop(0, '#f0f7e8'); bg.addColorStop(1, '#d6e7c4');
+  g.fillStyle = bg; g.fillRect(0, 0, 789, 239);
+  g.fillStyle = 'rgba(150, 190, 110, 0.13)';
+  for (const [x, y, r] of [[534, -6, 114], [770, 310, 318]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+  // Logo ohne weißen Kasten: helle Pixel durchsichtig machen
+  const lc = document.createElement('canvas'); lc.width = img.naturalWidth; lc.height = img.naturalHeight;
+  const lg = lc.getContext('2d'); lg.drawImage(img, 0, 0);
+  const px = lg.getImageData(0, 0, lc.width, lc.height), a = px.data;
+  for (let i = 0; i < a.length; i += 4) { const l = (a[i] + a[i + 1] + a[i + 2]) / 3; if (l > 200) a[i + 3] = Math.max(0, 255 - (l - 200) * 255 / 55); }
+  lg.putImageData(px, 0, 0);
+  g.drawImage(lc, 57, 48, 130, 130 * lc.height / lc.width);
   const bin = atob(cv.toDataURL('image/jpeg', 0.9).split(',')[1]);
   const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return (logoJpeg = { bytes, w: cv.width, h: cv.height });
+  return (headJpeg = { bytes, w: cv.width, h: cv.height });
 }
 const eurPdf = v => eur(v).replace(/\s/g, ' ');
-async function buildOfferPdf(o, co, ev, c) {
-  const d = new SimplePdf(), L = 56, R = d.W - 56, green = '#1f9d55', grey = '#5b6670', dark = '#1b1f24';
+async function buildOfferPdf(o, coRaw, ev, c) {
+  const co = withDefaults(coRaw);
+  const d = new SimplePdf(), k = d.W / 789, L = 57 * k, R = 732 * k, green = '#73a04b', grey = '#5b6670', dark = '#1b1f24';
   const footer = () => {
     d.line(L, 790, R, 790);
     const l1 = [co.name, co.street, co.city, co.phone && `Tel. ${co.phone}`, co.email, co.web].filter(Boolean).join(' · ');
@@ -1516,21 +1531,23 @@ async function buildOfferPdf(o, co, ev, c) {
   };
   let y = 0;
   const need = h => { if (y + h > 770) { footer(); d.addPage(); y = 60; } };
-  // Kopf: Logo links, Firma rechts
-  try { const lg = await getLogoJpeg(); const h = 62, w = h * lg.w / lg.h; d.image(lg.bytes, lg.w, lg.h, L, 40, w, h); } catch {}
-  let hy = 50;
-  if (co.name) { d.text(R, hy, co.name, { font: 'F2', size: 11, align: 'right' }); hy += 14; }
-  for (const s of [co.street, co.city, co.phone && `Tel. ${co.phone}`, co.email, co.web]) if (s) { d.text(R, hy, s, { size: 9, color: grey, align: 'right' }); hy += 12; }
+  // Briefkopf über die ganze Breite
+  try { const hd = await getHeaderJpeg(); d.image(hd.bytes, hd.w, hd.h, 0, 0, d.W, 239 * k); } catch {}
+  d.text(R, 60 * k, co.name, { font: 'F2', size: 9, color: '#2e3329', align: 'right' });
+  d.text(R, 80 * k, [co.street, co.city].filter(Boolean).join(' · '), { size: 8, color: '#6b7264', align: 'right' });
+  d.text(R, 98 * k, [co.phone, co.email, co.web].filter(Boolean).join(' · '), { size: 8, color: '#6b7264', align: 'right' });
+  d.rect(57 * k, 184 * k, 315 * k, 35 * k, green);
+  d.text((57 + 372) / 2 * k, 206.5 * k, 'UNVERBINDLICHES ANGEBOT', { font: 'F2', size: 9, color: '#ffffff', align: 'center', spacing: 2.6 });
   // Empfänger
-  y = 150;
+  y = 222;
   if (co.name) { d.text(L, y - 14, [co.name, co.street, co.city].filter(Boolean).join(', '), { size: 7, color: grey }); }
   d.text(L, y, o.customer || '', { font: 'F2', size: 11 }); y += 15;
   for (const s of d.wrap(o.addressLines || '', 250, 'F1', 10)) { d.text(L, y, s, { size: 10 }); y += 13; }
   // Angebotsdaten rechts
   const date = new Date(o.updated || Date.now()), valid = new Date(date.getTime() + (o.validDays || 14) * 864e5);
   const meta = [['Angebot Nr.', o.no || '–'], ['Datum', date.toLocaleDateString('de-AT')], ['Gültig bis', valid.toLocaleDateString('de-AT')]];
-  meta.forEach(([k, v], i) => { d.text(R - 95, 150 + i * 14, k, { size: 9, color: grey }); d.text(R, 150 + i * 14, v, { font: 'F2', size: 9, align: 'right' }); });
-  y = Math.max(y, 200) + 24;
+  meta.forEach(([key, v], i) => { d.text(R - 95, 222 + i * 14, key, { size: 9, color: grey }); d.text(R, 222 + i * 14, v, { font: 'F2', size: 9, align: 'right' }); });
+  y = Math.max(y, 262) + 24;
   d.text(L, y, o.subject || 'Angebot', { font: 'F2', size: 16 }); y += 26;
   if (o.salutation) { d.text(L, y, o.salutation, { size: 10 }); y += 18; }
   for (const s of d.wrap(o.intro, R - L)) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
@@ -1567,7 +1584,8 @@ async function buildOfferPdf(o, co, ev, c) {
   d.text(R - 240, y + 17, o.pauschal ? 'Pauschalpreis inkl. MwSt' : 'Gesamtpreis inkl. MwSt', { font: 'F2', size: 11, color: '#ffffff' });
   d.text(R - 10, y + 18, eurPdf(o.net * (1 + VAT)), { font: 'F2', size: 15, color: '#ffffff', align: 'right' });
   y += 56;
-  for (const s of d.wrap(o.closing, R - L)) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
+  const closing = d.wrap(o.closing, R - L); need(closing.length * 14 + 60); // Schluss und Gruß zusammenhalten
+  for (const s of closing) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
   y += 18; need(40);
   d.text(L, y, 'Mit freundlichen Grüßen', { size: 10 }); y += 16;
   if (co.name) d.text(L, y, co.name, { font: 'F2', size: 10 });
@@ -1623,7 +1641,8 @@ $('#btnCompany').onclick = async () => {
   let co = {};
   try { co = await getCompany(); } catch (err) { return alert(err.message); }
   const f = $('#formCompany');
-  for (const el of f.querySelectorAll('[name]')) el.value = co[el.name] || '';
+  const cd = withDefaults(co);
+  for (const el of f.querySelectorAll('[name]')) el.value = cd[el.name] || '';
   if (!co.intro) f.intro.value = OFFER_INTRO;
   if (!co.closing) f.closing.value = OFFER_CLOSING;
   $('#companyError').hidden = true;

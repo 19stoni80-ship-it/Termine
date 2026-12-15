@@ -15,11 +15,11 @@
     get W() { return 595.28; } get H() { return 841.89; }
     addPage() { this.cur = []; this.pages.push(this.cur); }
     // y wird von oben gemessen, das rechnet der Schreiber um
-    text(x, y, s, { font = 'F1', size = 10, color = '#1b1f24', align = 'left' } = {}) {
+    text(x, y, s, { font = 'F1', size = 10, color = '#1b1f24', align = 'left', spacing = 0 } = {}) {
       if (s === '' || s == null) return;
-      let tx = x; const w = width(s, font, size);
+      let tx = x; const w = width(s, font, size) + spacing * (Array.from(String(s)).length - 1);
       if (align === 'right') tx = x - w; else if (align === 'center') tx = x - w / 2;
-      this.cur.push(`BT ${rgb(color)} rg /${font} ${n(size)} Tf ${n(tx)} ${n(this.H - y)} Td ${pdfStr(s)} Tj ET`);
+      this.cur.push(`BT ${rgb(color)} rg /${font} ${n(size)} Tf ${n(spacing)} Tc ${n(tx)} ${n(this.H - y)} Td ${pdfStr(s)} Tj ET`);
     }
     rect(x, y, w, h, color) { this.cur.push(`${rgb(color)} rg ${n(x)} ${n(this.H - y - h)} ${n(w)} ${n(h)} re f`); }
     line(x1, y1, x2, y2, color = '#cfd6de', lw = 0.6) { this.cur.push(`${rgb(color)} RG ${n(lw)} w ${n(x1)} ${n(this.H - y1)} m ${n(x2)} ${n(this.H - y2)} l S`); }
