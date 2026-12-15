@@ -400,3 +400,11 @@ details.calc[open] > summary { border-bottom: 1px solid var(--line); margin-bott
 .cp-sub { font-size: 1.1rem; opacity: .95; }
 .cp-name { margin-top: 14px; font-size: 1rem; opacity: .85; }
 .cp-hint { color: var(--muted); font-size: .9rem; }
+/* Angebot */
+.calc-actions { flex-wrap: wrap; gap: 6px; }
+.calc-actions .offer-btn { flex-basis: 100%; background: #e9f7ef; border-color: #1f9d55; color: #14693a; font-weight: 700; }
+.offer-row .oi-text { grid-column: 1 / -1; }
+.offer-items.no-prices .oi-price-wrap { display: none; }
+.offer-items.no-prices .offer-row .oi-text { grid-column: 1; }
+#offerLive { display: block; }
+#offerLive .k-sum { display: flex; justify-content: space-between; }

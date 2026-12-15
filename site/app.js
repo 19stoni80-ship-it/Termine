@@ -738,6 +738,7 @@ async function openSettings() {
   $('#meInfo').innerHTML = me ? `Angemeldet als <b>${esc(me.name)}</b>${me.role === 'admin' ? ' (Admin, du siehst alle Termine)' : '. Du siehst die Termine, bei denen du eingeteilt bist.'}` : '';
   $('#btnUsers').hidden = me?.role !== 'admin';
   $('#btnRates').hidden = me?.role !== 'admin';
+  $('#btnCompany').hidden = me?.role !== 'admin';
   $('#btnExport').hidden = me?.role !== 'admin';
   const local = store.get('events', []);
   const lp = await localPhotos();
@@ -1183,6 +1184,7 @@ function calcHtml(c, saved, onlyPrice) {
       <div class="k-sum big"><span>Kosten gesamt</span><span>${eur(t.costSum)}</span></div></section>`}
     ${onlyPrice && saved ? `<button type="button" class="price-btn" id="btnShowPrice"><span>Gesamtpreis</span>${eur(t.gross)}<small>inkl. 20 % MwSt · zum Herzeigen antippen</small></button>` : ''}
     <div class="calc-actions">${onlyPrice ? '<button type="button" class="primary" id="btnWizard">🧮 Schritt für Schritt kalkulieren</button>' : ''}
+      ${saved ? '<button type="button" class="offer-btn" id="btnOffer">📄 Angebot erstellen</button>' : ''}
       <button type="button" class="${onlyPrice ? '' : 'primary'}" id="btnCalcEdit">✏️ ${onlyPrice ? 'Alle Werte bearbeiten' : 'Kalkulation anpassen'}</button></div>
     <div class="d-foot">${saved ? `Kalkulation gespeichert von ${esc(saved.updatedBy || '')}, ${esc(new Date(saved.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}`
       : 'Vorschlag aus Termin und Standardsätzen, noch nicht gespeichert.'}</div>`;
@@ -1402,4 +1404,207 @@ $('#wzClose').onclick = () => { $('#dlgWizard').close(); openDetail(wz.ev.id); }
 $('#detailBody').addEventListener('click', e => {
   if (e.target.closest('#btnWizard')) openWizard();
   if (e.target.closest('#btnShowPrice')) { $('#dlgDetail').close(); showCustomerPrice(calcEvent, { ...calcDefaults(calcEvent, calcRates || {}), ...(calcSaved || {}) }); }
+});
+
+/* ---------- Angebot als PDF (nur Admins) ---------- */
+const OFFER_INTRO = 'vielen Dank für Ihre Anfrage. Gerne bieten wir Ihnen folgende Leistungen an:';
+const OFFER_CLOSING = 'Alle Preise in Euro. Zahlbar nach Rechnungserhalt ohne Abzug.\nWir freuen uns auf Ihren Auftrag und stehen Ihnen für Fragen gerne zur Verfügung.';
+let company = null, offerEv = null, offerCalc = null, offerSaved = null;
+const getCompany = async () => company || (company = (await api('GET', '/api/company')).company || {});
+const plainAccess = (floor, lift) => [floor, lift === 'Ja' ? 'mit Lift' : lift === 'Nein' ? 'ohne Lift' : lift ? 'nur kleiner Lift' : ''].filter(Boolean).join(', ');
+const hrs = v => String(Math.round(v * 100) / 100).replace('.', ',');
+// Leistungen aus der Kalkulation, in Worten für den Kunden
+function offerItemsFromCalc(ev, c) {
+  const t = calcTotals(c), price = label => t.sell.find(x => x[0] === label)?.[2] || 0;
+  const items = [];
+  if (c.workers && c.hours) items.push({ text: `${c.workers} Mitarbeiter, ca. ${hrs(c.hours)} Stunden`, price: price('Arbeit') });
+  if (c.truckCount) items.push({ text: c.truckCount > 1 ? `${c.truckCount} LKW` : 'LKW', price: price('LKW') });
+  if (c.km) items.push({ text: `Fahrt, ca. ${hrs(c.km)} km`, price: price('Fahrt') });
+  if (c.hvSell) items.push({ text: 'Halteverbotszone beantragen und aufstellen', price: price('Halteverbot') });
+  if (c.surchargeRate) items.push({ text: 'Zuschlag für Tragen ohne Lift', price: price('Zuschlag Tragen ohne Lift') });
+  if (c.materialSell) items.push({ text: 'Verpackungsmaterial (Kartons, Folie usw.)', price: price('Material') });
+  if (c.disposalM3) items.push({ text: `Entsorgung inkl. Deponiegebühren, ca. ${hrs(c.disposalM3)} t`, price: price('Entsorgung') });
+  if (c.extraSell) items.push({ text: 'Sonstige Leistungen', price: price('Sonstiges') });
+  const diff = Math.round((t.net - t.netCalc) * 100) / 100;
+  if (diff) items.push({ text: diff < 0 ? 'Nachlass' : 'Pauschale Anpassung', price: diff });
+  return items;
+}
+function offerDefaults(ev, c, co) {
+  const t = calcTotals(c);
+  const typeName = ev.type === 'besichtigung' ? (c.toAddress ? 'Übersiedlung' : 'Räumung / Übersiedlung') : typeById(ev.type).name;
+  const from = ev.fromAddress || ev.address || '';
+  return {
+    subject: `Angebot ${typeName}`, customer: ev.customer || '', addressLines: from, salutation: 'Sehr geehrte Damen und Herren,',
+    jobDate: ev.type === 'besichtigung' ? 'nach Vereinbarung' : fmtLong(parseDate(ev.date)),
+    intro: co.intro || OFFER_INTRO, closing: co.closing || OFFER_CLOSING,
+    items: offerItemsFromCalc(ev, c), showItems: 0, net: Math.round(t.net * 100) / 100, validDays: num(co.validDays) || 14,
+  };
+}
+const offerItemRow = (x = {}) => `<div class="sub-row offer-row"><input type="text" class="oi-text" placeholder="Leistung" value="${esc(x.text || '')}">
+  <span class="unit-wrap oi-price-wrap"><input type="text" inputmode="decimal" class="oi-price" placeholder="0" value="${x.price ? String(x.price).replace('.', ',') : ''}"><span class="unit">€</span></span>
+  <button type="button" class="sub-del" aria-label="Entfernen">×</button></div>`;
+function readOffer() {
+  const f = $('#formOffer');
+  const o = { subject: f.subject.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), jobDate: f.jobDate.value.trim(), salutation: f.salutation.value.trim(),
+    intro: f.intro.value.trim(), closing: f.closing.value.trim(), showItems: f.showItems.checked ? 1 : 0, validDays: Math.max(1, Math.round(num(f.validDays.value)) || 14),
+    items: [...document.querySelectorAll('#offerItems .offer-row')].map(r => ({ text: r.querySelector('.oi-text').value.trim(), price: num(r.querySelector('.oi-price').value) })).filter(x => x.text) };
+  o.net = o.showItems ? Math.round(o.items.reduce((a, x) => a + x.price, 0) * 100) / 100 : num(f.net.value);
+  return o;
+}
+function updateOfferLive() {
+  const o = readOffer(), show = !!o.showItems;
+  $('#offerItems').classList.toggle('no-prices', !show);
+  $('#offerNetWrap').hidden = show;
+  $('#offerLive').innerHTML = `<div class="k-sum"><span>Netto</span><span>${eur(o.net)}</span></div><div class="k-sum k-mut"><span>+ 20 % MwSt</span><span>${eur(o.net * VAT)}</span></div>
+    <div class="k-sum big"><span>Gesamtpreis</span><span>${eur(o.net * (1 + VAT))}</span></div>`;
+}
+async function openOffer() {
+  const ev = calcEvent; if (!ev) return;
+  try {
+    const [r, co, saved] = await Promise.all([getRates(), getCompany(), api('GET', `/api/events/${encodeURIComponent(ev.id)}/offer`).then(x => x.offer)]);
+    offerEv = ev; offerCalc = { ...calcDefaults(ev, r), ...(calcSaved || {}) }; offerSaved = saved;
+    const o = saved || offerDefaults(ev, offerCalc, co);
+    const f = $('#formOffer');
+    for (const k of ['subject', 'customer', 'addressLines', 'jobDate', 'salutation', 'intro', 'closing']) f[k].value = o[k] || '';
+    f.showItems.checked = !!o.showItems; f.validDays.value = o.validDays || 14;
+    f.net.value = o.net ? String(o.net).replace('.', ',') : '';
+    $('#offerItems').innerHTML = (o.items || []).map(offerItemRow).join('');
+    $('#offerTitle').textContent = saved ? `Angebot ${saved.no}` : 'Angebot erstellen';
+    $('#offerFor').textContent = `${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}`
+      + (saved ? ` · zuletzt gespeichert von ${saved.by || ''}` : ' · Vorschlag aus der Kalkulation');
+    $('#offerNoCompany').hidden = !!(co.name && co.street);
+    $('#offerError').hidden = true;
+    $('#btnOfferShare').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'a.pdf', { type: 'application/pdf' })] }));
+    updateOfferLive();
+    $('#dlgDetail').close();
+    $('#dlgOffer').showModal();
+  } catch (err) { alert('Angebot konnte nicht geöffnet werden: ' + err.message); }
+}
+// Logo als JPEG für das PDF (weißer Hintergrund)
+let logoJpeg = null;
+async function getLogoJpeg() {
+  if (logoJpeg) return logoJpeg;
+  const img = new Image(); img.src = 'logo-header.png'; await img.decode();
+  const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+  const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0);
+  const bin = atob(cv.toDataURL('image/jpeg', 0.9).split(',')[1]);
+  const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return (logoJpeg = { bytes, w: cv.width, h: cv.height });
+}
+const eurPdf = v => eur(v).replace(/\s/g, ' ');
+async function buildOfferPdf(o, co, ev, c) {
+  const d = new SimplePdf(), L = 56, R = d.W - 56, green = '#1f9d55', grey = '#5b6670', dark = '#1b1f24';
+  const footer = () => {
+    d.line(L, 790, R, 790);
+    const l1 = [co.name, co.street, co.city, co.phone && `Tel. ${co.phone}`, co.email, co.web].filter(Boolean).join(' · ');
+    const l2 = [co.uid && `UID ${co.uid}`, co.fn, co.bank, co.iban && `IBAN ${co.iban}`, co.bic && `BIC ${co.bic}`].filter(Boolean).join(' · ');
+    d.text(d.W / 2, 803, l1, { size: 7.5, color: grey, align: 'center' });
+    d.text(d.W / 2, 814, l2, { size: 7.5, color: grey, align: 'center' });
+  };
+  let y = 0;
+  const need = h => { if (y + h > 770) { footer(); d.addPage(); y = 60; } };
+  // Kopf: Logo links, Firma rechts
+  try { const lg = await getLogoJpeg(); const h = 62, w = h * lg.w / lg.h; d.image(lg.bytes, lg.w, lg.h, L, 40, w, h); } catch {}
+  let hy = 50;
+  if (co.name) { d.text(R, hy, co.name, { font: 'F2', size: 11, align: 'right' }); hy += 14; }
+  for (const s of [co.street, co.city, co.phone && `Tel. ${co.phone}`, co.email, co.web]) if (s) { d.text(R, hy, s, { size: 9, color: grey, align: 'right' }); hy += 12; }
+  // Empfänger
+  y = 150;
+  if (co.name) { d.text(L, y - 14, [co.name, co.street, co.city].filter(Boolean).join(', '), { size: 7, color: grey }); }
+  d.text(L, y, o.customer || '', { font: 'F2', size: 11 }); y += 15;
+  for (const s of d.wrap(o.addressLines || '', 250, 'F1', 10)) { d.text(L, y, s, { size: 10 }); y += 13; }
+  // Angebotsdaten rechts
+  const date = new Date(o.created || Date.now()), valid = new Date(date.getTime() + (o.validDays || 14) * 864e5);
+  const meta = [['Angebot Nr.', o.no || '–'], ['Datum', date.toLocaleDateString('de-AT')], ['Gültig bis', valid.toLocaleDateString('de-AT')]];
+  meta.forEach(([k, v], i) => { d.text(R - 95, 150 + i * 14, k, { size: 9, color: grey }); d.text(R, 150 + i * 14, v, { font: 'F2', size: 9, align: 'right' }); });
+  y = Math.max(y, 200) + 24;
+  d.text(L, y, o.subject || 'Angebot', { font: 'F2', size: 16 }); y += 26;
+  if (o.salutation) { d.text(L, y, o.salutation, { size: 10 }); y += 18; }
+  for (const s of d.wrap(o.intro, R - L)) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
+  y += 8;
+  // Einsatzorte
+  const places = [['Beladeadresse', ev.fromAddress || ev.address, plainAccess(ev.fromFloor || ev.floor, ev.fromLift || ev.lift)],
+    ['Entladeadresse', ev.toAddress || c.toAddress, plainAccess(ev.toFloor || c.toFloor, ev.toLift || c.toLift)], ['Geplanter Termin', o.jobDate, '']].filter(x => x[1]);
+  for (const [k, v, sub] of places) {
+    need(16); d.text(L, y, k, { size: 9, color: grey });
+    const lines = d.wrap(v + (sub ? ` (${sub})` : ''), R - L - 110);
+    lines.forEach((s, i) => d.text(L + 110, y + i * 13, s, { size: 10 })); y += lines.length * 13 + 3;
+  }
+  y += 12;
+  // Leistungen
+  need(40);
+  d.rect(L, y - 12, R - L, 20, '#eef2f5');
+  d.text(L + 8, y + 2, 'Leistungen', { font: 'F2', size: 10 });
+  if (o.showItems) d.text(R - 8, y + 2, 'Betrag netto', { font: 'F2', size: 10, align: 'right' });
+  y += 24;
+  for (const it of o.items || []) {
+    const lines = d.wrap(it.text, R - L - (o.showItems ? 120 : 30));
+    need(lines.length * 13 + 6);
+    d.text(L + 8, y, '•', { size: 10, color: green });
+    lines.forEach((s, i) => d.text(L + 20, y + i * 13, s, { size: 10 }));
+    if (o.showItems) d.text(R - 8, y, eurPdf(it.price), { size: 10, align: 'right' });
+    y += lines.length * 13 + 5;
+  }
+  y += 6; need(90);
+  d.line(L, y, R, y); y += 16;
+  const sumRow = (k, v, bold) => { d.text(R - 170, y, k, { size: 10, font: bold ? 'F2' : 'F1', color: bold ? dark : grey }); d.text(R - 8, y, v, { size: 10, font: bold ? 'F2' : 'F1', align: 'right' }); y += 15; };
+  sumRow('Summe netto', eurPdf(o.net)); sumRow('+ 20 % MwSt', eurPdf(o.net * VAT));
+  y += 4;
+  d.rect(R - 230, y - 4, 230, 34, green);
+  d.text(R - 220, y + 17, 'Gesamtpreis inkl. MwSt', { font: 'F2', size: 11, color: '#ffffff' });
+  d.text(R - 10, y + 18, eurPdf(o.net * (1 + VAT)), { font: 'F2', size: 15, color: '#ffffff', align: 'right' });
+  y += 56;
+  for (const s of d.wrap(o.closing, R - L)) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
+  y += 18; need(40);
+  d.text(L, y, 'Mit freundlichen Grüßen', { size: 10 }); y += 16;
+  if (co.name) d.text(L, y, co.name, { font: 'F2', size: 10 });
+  footer();
+  return d.bytes();
+}
+async function offerPdfFile() {
+  const o = readOffer();
+  if (!o.items.length && !o.net) throw new Error('Bitte mindestens eine Leistung oder einen Preis eintragen.');
+  // Erst speichern, damit das Angebot seine fortlaufende Nummer bekommt
+  offerSaved = (await api('PUT', `/api/events/${encodeURIComponent(offerEv.id)}/offer`, o)).offer;
+  $('#offerTitle').textContent = `Angebot ${offerSaved.no}`;
+  const bytes = await buildOfferPdf(offerSaved, await getCompany(), offerEv, offerCalc);
+  const safe = s => String(s || '').replace(/[\\/:*?"<>|]/g, '').trim();
+  return new File([bytes], `Angebot ${offerSaved.no} ${safe(offerSaved.customer)}.pdf`.replace(/\s+/g, ' ').trim(), { type: 'application/pdf' });
+}
+const offerFail = err => { $('#offerError').textContent = err.message; $('#offerError').hidden = false; };
+$('#btnOfferDownload').onclick = async () => {
+  try {
+    const file = await offerPdfFile(), url = URL.createObjectURL(file);
+    const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (err) { offerFail(err); }
+};
+$('#btnOfferShare').onclick = async () => {
+  try { const file = await offerPdfFile(); await navigator.share({ files: [file], title: file.name }); }
+  catch (err) { if (err.name !== 'AbortError') offerFail(err); }
+};
+$('#btnOfferCancel').onclick = () => { $('#dlgOffer').close(); if (offerEv) openDetail(offerEv.id); };
+$('#btnAddItem').onclick = () => { $('#offerItems').insertAdjacentHTML('beforeend', offerItemRow()); $('#offerItems .offer-row:last-child .oi-text').focus(); };
+$('#offerItems').addEventListener('click', e => { if (e.target.closest('.sub-del')) { e.target.closest('.offer-row').remove(); updateOfferLive(); } });
+$('#formOffer').addEventListener('input', updateOfferLive);
+$('#formOffer').addEventListener('submit', e => e.preventDefault());
+$('#detailBody').addEventListener('click', e => { if (e.target.closest('#btnOffer')) openOffer(); });
+// Firmendaten
+$('#btnCompany').onclick = async () => {
+  company = null;
+  let co = {};
+  try { co = await getCompany(); } catch (err) { return alert(err.message); }
+  const f = $('#formCompany');
+  for (const el of f.querySelectorAll('[name]')) el.value = co[el.name] || '';
+  if (!co.intro) f.intro.value = OFFER_INTRO;
+  if (!co.closing) f.closing.value = OFFER_CLOSING;
+  $('#companyError').hidden = true;
+  $('#dlgCompany').showModal();
+};
+$('#btnCompanyCancel').onclick = () => $('#dlgCompany').close();
+$('#formCompany').addEventListener('submit', async e => {
+  e.preventDefault();
+  const co = {}; for (const el of e.target.querySelectorAll('[name]')) co[el.name] = el.value.trim();
+  try { company = (await api('PUT', '/api/company', co)).company; $('#dlgCompany').close(); }
+  catch (err) { $('#companyError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#companyError').hidden = false; }
 });

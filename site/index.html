@@ -165,6 +165,7 @@
         <button type="button" id="btnLogout">Abmelden</button>
         <button type="button" id="btnUsers" class="primary">Mitarbeiter verwalten</button>
         <button type="button" id="btnRates">Kalkulation: Standardsätze</button>
+        <button type="button" id="btnCompany">Firmendaten für Angebote</button>
       </div>
     </fieldset>
     <fieldset>
@@ -231,6 +232,65 @@
   <div class="cp-hint">Antippen zum Schließen</div>
 </dialog>
 
+<!-- Angebot als PDF (nur Admins) -->
+<dialog id="dlgOffer">
+  <form id="formOffer" method="dialog">
+    <h3 id="offerTitle">Angebot erstellen</h3>
+    <p class="hint" id="offerFor"></p>
+    <p class="hint warn" id="offerNoCompany" hidden>Tipp: Trag unter ⚙︎ → „Firmendaten für Angebote“ eure Adresse, UID und Bankverbindung ein, dann stehen sie im Briefkopf.</p>
+    <label>Betreff<input type="text" name="subject" maxlength="200"></label>
+    <label>Kunde<input type="text" name="customer" maxlength="200"></label>
+    <label>Anschrift des Kunden<textarea name="addressLines" rows="2" maxlength="400"></textarea></label>
+    <label>Geplanter Termin<input type="text" name="jobDate" maxlength="200" placeholder="z. B. nach Vereinbarung"></label>
+    <label>Anrede<input type="text" name="salutation" maxlength="200" placeholder="Sehr geehrte Frau …,"></label>
+    <label>Einleitung<textarea name="intro" rows="3" maxlength="2000"></textarea></label>
+    <div class="d-label">Leistungen</div>
+    <label class="check"><input type="checkbox" name="showItems"> Einzelpreise im Angebot zeigen</label>
+    <div id="offerItems" class="offer-items"></div>
+    <button type="button" id="btnAddItem">+ Leistung</button>
+    <label id="offerNetWrap">Gesamtpreis netto<span class="unit-wrap"><input type="text" inputmode="decimal" name="net"><span class="unit">€</span></span></label>
+    <div class="calc-live" id="offerLive"></div>
+    <label>Gültig (Tage)<input type="number" name="validDays" min="1" max="365" class="num"></label>
+    <label>Schlusstext und Bedingungen<textarea name="closing" rows="4" maxlength="2000"></textarea></label>
+    <p id="offerError" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="btnOfferCancel">Schließen</button>
+      <span class="spacer"></span>
+      <button type="button" id="btnOfferDownload">⬇️ PDF herunterladen</button>
+      <button type="button" id="btnOfferShare" class="primary" hidden>📤 PDF teilen</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Firmendaten für den Briefkopf der Angebote (nur Admins) -->
+<dialog id="dlgCompany">
+  <form id="formCompany" method="dialog">
+    <h3>Firmendaten für Angebote</h3>
+    <p class="hint">So stehen sie im Briefkopf und in der Fußzeile jedes Angebots.</p>
+    <div class="calc-grid">
+      <label class="wide">Firmenname<input type="text" name="name" placeholder="E&amp;S GmbH"></label>
+      <label class="wide">Straße und Nr.<input type="text" name="street"></label>
+      <label class="wide">PLZ und Ort<input type="text" name="city"></label>
+      <label>Telefon<input type="text" name="phone"></label>
+      <label>E-Mail<input type="text" name="email"></label>
+      <label>Webseite<input type="text" name="web"></label>
+      <label>UID-Nummer<input type="text" name="uid" placeholder="ATU…"></label>
+      <label>Firmenbuch<input type="text" name="fn" placeholder="FN … , Gericht"></label>
+      <label>Bank<input type="text" name="bank"></label>
+      <label>IBAN<input type="text" name="iban"></label>
+      <label>BIC<input type="text" name="bic"></label>
+      <label>Angebot gültig (Tage)<input type="number" name="validDays" min="1" max="365" placeholder="14"></label>
+    </div>
+    <label>Einleitung (Vorlage)<textarea name="intro" rows="3"></textarea></label>
+    <label>Schlusstext und Bedingungen (Vorlage)<textarea name="closing" rows="4"></textarea></label>
+    <p id="companyError" class="error" hidden></p>
+    <div class="actions"><span class="spacer"></span>
+      <button type="button" id="btnCompanyCancel">Abbrechen</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Standardsätze für die Kalkulation (nur Admins) -->
 <dialog id="dlgRates">
   <form id="formRates" method="dialog">
@@ -279,6 +339,7 @@
   </form>
 </div>
 
+<script src="pdf.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

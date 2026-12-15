@@ -16,7 +16,7 @@ fs.mkdirSync(PHOTO_DIR, { recursive: true });
 fs.mkdirSync(FILE_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -248,7 +248,7 @@ async function handle(req, res) {
       delete db.events[id];
       for (const ph of Object.values(db.photos)) if (ph.eventId === id) removePhoto(ph.id);
       for (const f of Object.values(db.files)) if (f.eventId === id) removeFile(f.id);
-      delete db.calcs[id];
+      delete db.calcs[id]; delete db.offers[id];
       save();
       return send(res, 200, {});
     }
@@ -305,6 +305,34 @@ async function handle(req, res) {
     }
   }
 
+  /* Angebote und Firmendaten: nur Admins */
+  if (p === '/api/company') {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    if (m === 'GET') return send(res, 200, { company: db.company });
+    if (m === 'PUT') { db.company = cleanTexts(await readJson(req), COMPANY_KEYS); save(); return send(res, 200, { company: db.company }); }
+  }
+  if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/offer$/))) {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    const eventId = r[1];
+    if (m === 'GET') return send(res, 200, { offer: db.offers[eventId] || null });
+    if (m === 'PUT') {
+      const old = db.offers[eventId];
+      const b = await readJson(req);
+      const o = { ...cleanTexts(b, OFFER_KEYS), ...cleanCalc(pick(b, ['net', 'validDays', 'showItems'])) };
+      o.items = Array.isArray(b.items) ? b.items.slice(0, 40).map(x => ({ text: String(x?.text || '').slice(0, 300), price: Number.isFinite(Number(x?.price)) ? Math.round(Number(x.price) * 100) / 100 : 0 })) : [];
+      if (old?.no) o.no = old.no;
+      else { // fortlaufende Nummer pro Jahr, z. B. 2026-0007
+        const y = new Date().getFullYear();
+        db.offerSeq[y] = (db.offerSeq[y] || 0) + 1;
+        o.no = `${y}-${String(db.offerSeq[y]).padStart(4, '0')}`;
+      }
+      o.created = old?.created || now(); o.updated = now(); o.by = me.name;
+      db.offers[eventId] = o; save();
+      return send(res, 200, { offer: o });
+    }
+    if (m === 'DELETE') { delete db.offers[eventId]; save(); return send(res, 200, {}); }
+  }
+
   /* PDF-Dateien */
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/files$/))) {
     const eventId = r[1];
@@ -336,6 +364,15 @@ async function handle(req, res) {
     if (m === 'DELETE') { removeFile(f.id); countFiles(f.eventId); save(); return send(res, 200, {}); }
   }
   return send(res, 404, { error: 'nicht gefunden' });
+}
+const COMPANY_KEYS = ['name', 'street', 'city', 'phone', 'email', 'web', 'uid', 'fn', 'bank', 'iban', 'bic', 'intro', 'closing', 'validDays'];
+const OFFER_KEYS = ['date', 'subject', 'salutation', 'customer', 'addressLines', 'intro', 'closing', 'jobDate'];
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && k in o).map(k => [k, o[k]]));
+// Nur bekannte Felder, nur Text, begrenzte Länge
+function cleanTexts(b, keys) {
+  const out = {};
+  for (const k of keys) if (b && typeof b[k] === 'string') out[k] = b[k].slice(0, 2000);
+  return out;
 }
 // Kalkulation: nur Zahlen, kurze Texte und eine Liste Subunternehmen
 function cleanCalc(b) {
