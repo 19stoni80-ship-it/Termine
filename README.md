@@ -21,7 +21,7 @@ Einfache Termin-App für unsere Firma. Läuft im Browser und lässt sich auf dem
 - Sicherung als Datei und Wiederherstellen
 
 ## Anmeldung und gemeinsame Daten
-- Jeder Mitarbeiter meldet sich mit Name und Passwort an. Alle sehen dieselben Termine und Fotos.
+- Jeder Mitarbeiter meldet sich mit Name und Passwort an. Admins sehen alle Termine, Mitarbeiter nur die, bei denen sie eingeteilt sind (vom Server erzwungen, auch für Fotos und PDFs).
 - Admins (Thomas, Marvin) legen unter ⚙︎ → „Mitarbeiter verwalten“ Mitarbeiter an, vergeben Startpasswörter, sperren oder machen andere zu Admins.
 - Neue Mitarbeiter legen bei der ersten Anmeldung ihr eigenes Passwort fest.
 - Ersteinrichtung: Beim allerersten Start gibt es noch keinen Benutzer. Der Einrichtungscode steht im Protokoll: `docker logs termine-api`. Wer ihn eingibt, wird erster Admin.

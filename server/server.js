@@ -231,11 +231,14 @@ async function handle(req, res) {
   }
 
   /* Termine */
-  if (p === '/api/events' && m === 'GET') return send(res, 200, { events: Object.values(db.events) });
+  // Admins sehen alle Termine, alle anderen nur die, bei denen sie eingeteilt sind
+  if (p === '/api/events' && m === 'GET') return send(res, 200, { events: Object.values(db.events).filter(ev => canSee(ev, me)) });
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})$/))) {
     const id = r[1];
+    if (db.events[id] && !canSee(db.events[id], me)) fail(404, 'Termin nicht gefunden');
     if (m === 'PUT') {
       const ev = cleanEvent(id, await readJson(req), me, db.events[id]);
+      if (!canSee(ev, me)) fail(403, 'Du kannst nur Termine speichern, bei denen du selbst eingeteilt bist.');
       db.events[id] = ev; save();
       return send(res, 200, { event: ev });
     }
@@ -253,7 +256,7 @@ async function handle(req, res) {
     for (const ev of Array.isArray(b.events) ? b.events : []) {
       const id = String(ev?.id || '');
       if (!/^[\w-]{1,80}$/.test(id) || db.events[id]) continue;
-      try { db.events[id] = cleanEvent(id, ev, me, null); added++; } catch {}
+      try { const c = cleanEvent(id, ev, me, null); if (canSee(c, me)) { db.events[id] = c; added++; } } catch {}
     }
     save();
     return send(res, 200, { added });
@@ -262,6 +265,7 @@ async function handle(req, res) {
   /* Fotos */
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/photos$/))) {
     const eventId = r[1];
+    if (!canUseData(eventId, me)) fail(404, 'Termin nicht gefunden');
     if (m === 'GET') return send(res, 200, { photos: Object.values(db.photos).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created) });
     if (m === 'POST') {
       const buf = await readBody(req, 8 * 1024 * 1024);
@@ -275,7 +279,7 @@ async function handle(req, res) {
     }
   }
   if ((r = p.match(/^\/api\/photos\/([\w-]+)$/))) {
-    const ph = db.photos[r[1]]; if (!ph) fail(404, 'Foto nicht gefunden');
+    const ph = db.photos[r[1]]; if (!ph || !canUseData(ph.eventId, me)) fail(404, 'Foto nicht gefunden');
     if (m === 'GET') return send(res, 200, fs.readFileSync(path.join(PHOTO_DIR, ph.id + '.jpg')), { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=31536000, immutable' });
     if (m === 'DELETE') {
       removePhoto(ph.id);
@@ -287,6 +291,7 @@ async function handle(req, res) {
   /* PDF-Dateien */
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/files$/))) {
     const eventId = r[1];
+    if (!canUseData(eventId, me)) fail(404, 'Termin nicht gefunden');
     if (m === 'GET') return send(res, 200, { files: filesOf(eventId) });
     if (m === 'POST') {
       let name = '';
@@ -303,7 +308,7 @@ async function handle(req, res) {
     }
   }
   if ((r = p.match(/^\/api\/files\/([\w-]+)$/))) {
-    const f = db.files[r[1]]; if (!f) fail(404, 'Datei nicht gefunden');
+    const f = db.files[r[1]]; if (!f || !canUseData(f.eventId, me)) fail(404, 'Datei nicht gefunden');
     if (m === 'GET') {
       const ascii = f.name.replace(/[^\x20-\x7e]/g, '_').replace(/[";\\]/g, '_');
       const disp = (url.searchParams.get('download') ? 'attachment' : 'inline') + `; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(f.name)}`;
@@ -314,6 +319,21 @@ async function handle(req, res) {
     if (m === 'DELETE') { removeFile(f.id); countFiles(f.eventId); save(); return send(res, 200, {}); }
   }
   return send(res, 404, { error: 'nicht gefunden' });
+}
+/* ---------- Wer darf welchen Termin sehen ---------- */
+function assigned(ev, u) {
+  const names = Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person];
+  return names.some(n => nameKey(n) === nameKey(u.name));
+}
+const canSee = (ev, u) => u.role === 'admin' || assigned(ev, u);
+// Fotos/PDFs: eigener Termin, oder Besichtigung bzw. erster Tag eines eigenen Termins.
+// Noch nicht gespeicherter (neuer) Termin: erlaubt, damit man beim Anlegen schon Fotos machen kann.
+function canUseData(eventId, u) {
+  if (u.role === 'admin') return true;
+  const ev = db.events[eventId];
+  if (!ev) return true;
+  if (assigned(ev, u)) return true;
+  return Object.values(db.events).some(x => (x.fromVisit === eventId || x.series === eventId) && assigned(x, u));
 }
 function filesOf(eventId) { return Object.values(db.files).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created); }
 function countFiles(eventId) { if (db.events[eventId]) db.events[eventId].files = filesOf(eventId).length; }

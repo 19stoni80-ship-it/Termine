@@ -279,6 +279,9 @@ function validate() {
   box.classList.remove('invalid');
   if (!checkedStaff().length) { box.classList.add('invalid'); missing.splice(0, 0, 'Mitarbeiter'); }
   const errors = [];
+  if (me && me.role !== 'admin' && checkedStaff().length && !checkedStaff().includes(me.name)) {
+    box.classList.add('invalid'); errors.push('Du kannst nur Termine speichern, bei denen du selbst eingeteilt bist.');
+  }
   if (missing.length) errors.push('Bitte ausfüllen: ' + missing.join(', '));
   if (form.start.value && form.end.value && form.end.value <= form.start.value) {
     form.end.classList.add('invalid'); errors.push('Das Ende muss nach dem Beginn liegen.');
@@ -648,7 +651,7 @@ async function openSettings() {
   sForm.remindBefore.checked = settings.remindBefore;
   sForm.remindMinutes.value = settings.remindMinutes;
   sForm.onlyMine.checked = settings.onlyMine;
-  $('#meInfo').innerHTML = me ? `Angemeldet als <b>${esc(me.name)}</b>${me.role === 'admin' ? ' (Admin)' : ''}` : '';
+  $('#meInfo').innerHTML = me ? `Angemeldet als <b>${esc(me.name)}</b>${me.role === 'admin' ? ' (Admin, du siehst alle Termine)' : '. Du siehst die Termine, bei denen du eingeteilt bist.'}` : '';
   $('#btnUsers').hidden = me?.role !== 'admin';
   $('#btnExport').hidden = me?.role !== 'admin';
   const local = store.get('events', []);
