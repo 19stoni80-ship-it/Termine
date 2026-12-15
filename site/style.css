@@ -458,3 +458,4 @@ fieldset.plain:disabled #btnInvAddItem, fieldset.plain:disabled .sub-del { displ
 #dlgInvoices .inv-item { box-sizing: border-box; }
 .addr-choices { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 10px; }
 .addr-choices .chip-btn { padding: 4px 10px; border-radius: 99px; font-size: .85rem; }
+.invalid { border-color: var(--danger) !important; box-shadow: 0 0 0 2px rgba(200,40,40,.2); }

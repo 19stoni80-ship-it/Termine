@@ -432,6 +432,8 @@ async function handle(req, res) {
       const old = db.offers[eventId];
       const b = await readJson(req);
       const o = { ...cleanTexts(b, OFFER_KEYS), ...cleanCalc(pick(b, ['net', 'calcNet', 'validDays', 'showItems', 'pauschal'])) };
+      if (!String(o.customer || '').trim()) fail(400, 'Bitte den Namen des Kunden eintragen.');
+      if (!addrOk(o.addressLines)) fail(400, ADDR_MSG);
       o.items = Array.isArray(b.items) ? b.items.slice(0, 40).map(x => ({ text: String(x?.text || '').slice(0, 300), price: Number.isFinite(Number(x?.price)) ? Math.round(Number(x.price) * 100) / 100 : 0 })) : [];
       if (old?.no) o.no = old.no;
       else { // fortlaufende Nummer pro Jahr, z. B. 2026-0007
@@ -493,7 +495,8 @@ async function handle(req, res) {
         if (!draft) fail(409, 'Diese Rechnung ist schon ausgestellt');
         if (inv.orderId && db.events[inv.eventId]?.series) checkOneInvoice(inv.orderId, inv.id);
         if (!(inv.grossC > 0)) fail(400, 'Der Rechnungsbetrag ist 0 €. Bitte Positionen mit Preis eintragen.');
-        if (!(inv.customer && inv.addressLines)) fail(400, 'Bitte Name und Rechnungsanschrift des Kunden eintragen.');
+        if (!inv.customer) fail(400, 'Bitte den Namen des Kunden eintragen.');
+        if (!addrOk(inv.addressLines)) fail(400, ADDR_MSG);
         if (!inv.serviceDate) fail(400, 'Bitte das Leistungsdatum eintragen.');
         if (inv.taxRate === 0 && !inv.note) fail(400, 'Bei 0 % Umsatzsteuer muss im Hinweis der Grund stehen.');
         const co = companyNow();
@@ -618,6 +621,12 @@ function checkOneInvoice(orderId, except) {
   const have = Object.values(db.invoices).find(x => x.id !== except && (x.orderId || x.eventId) === orderId && x.kind === 'rechnung' && !x.cancelledBy);
   if (have) fail(409, `Für diesen Auftrag gibt es schon ${have.no ? `die Rechnung ${have.no}` : 'einen Rechnungsentwurf'}. Bei mehreren Tagen gibt es nur eine Gesamtrechnung.`);
 }
+// Vollständige Anschrift: PLZ und Ort plus Straße (oder Postfach), wie in der App
+function addrOk(v) {
+  const t = String(v || '').trim().replace(/\s*\n\s*/g, ', '), m = t.match(/(?:^|[\s,])((?:[A-Z]{1,3}-)?\d{4,5}\s+[^,\d][^,]*)/);
+  return !!m && /[A-Za-zÄÖÜäöüß]/.test(t.replace(m[1], ''));
+}
+const ADDR_MSG = 'Bitte die vollständige Anschrift eintragen: Straße (oder Postfach) sowie PLZ und Ort.';
 const viennaDay = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'Europe/Vienna' });
 // Nächste Nummer: eingestellt oder z. B. 2026-0001; neues Jahr → wieder bei 1
 function nextInvoiceNo(take) {

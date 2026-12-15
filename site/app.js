@@ -1705,7 +1705,7 @@ async function openOffer() {
     const o = saved || offerDefaults(ev, offerCalc, co);
     const f = $('#formOffer');
     for (const k of ['subject', 'customer', 'addressLines', 'salutation', 'intro', 'closing', 'jobMode', 'jobFrom', 'jobTo', 'jobTime']) f[k].value = o[k] || '';
-    renderAddrChoices($('#offerAddrChoices'), saved ? [] : uniqAddr([[['uebersiedlung', 'transport'].includes(ev.type) ? 'Beladeadresse' : 'Einsatzort', ev.fromAddress || ev.address], ['Entladeadresse', ev.toAddress || offerCalc.toAddress]]), 'An welche Adresse geht das Angebot?');
+    renderAddrChoices($('#offerAddrChoices'), saved?.addressLines ? [] : uniqAddr([[['uebersiedlung', 'transport'].includes(ev.type) ? 'Beladeadresse' : 'Einsatzort', ev.fromAddress || ev.address], ['Entladeadresse', ev.toAddress || offerCalc.toAddress]]), 'An welche Adresse geht das Angebot?');
     $('#jobChoices').innerHTML = (o.jobDates ? o.jobDates.split(',') : ['', '']).map(jobDateRow).join('');
     updateJobUi();
     f.showItems.checked = !!o.showItems; f.pauschal.checked = !!o.pauschal; f.validDays.value = o.validDays || 14;
@@ -1858,6 +1858,9 @@ async function parentOfferPdf(parentId) {
 }
 async function offerPdfFile() {
   const o = readOffer();
+  const fo = $('#formOffer');
+  if (!o.customer) { markField(fo.customer, true); throw new Error('Bitte den Namen des Kunden eintragen.'); }
+  if (!addrOk(o.addressLines)) { markField(fo.addressLines, true); throw new Error(ADDR_MSG); }
   if (!(o.net > 0)) throw new Error('Der Preis ist 0 €. Bitte einen Preis oder Einzelpreise eintragen.');
   if ((o.jobMode === 'one' || o.jobMode === 'range') && !o.jobFrom) throw new Error('Bitte beim geplanten Termin ein Datum eintragen.');
   if (o.jobMode === 'range' && !o.jobTo) throw new Error('Bitte beim geplanten Termin auch „Bis“ eintragen.');
@@ -1936,6 +1939,14 @@ $('#formCompany').addEventListener('submit', async e => {
 /* ---------- Adressauswahl für Angebot und Rechnung ---------- */
 // Bekannte Adressen nur als Vorschlag; gleiche nur einmal
 const oneLine = v => String(v || '').trim().replace(/\s*\n\s*/g, ', ');
+// Vollständige Anschrift: PLZ und Ort plus Straße (oder Postfach); „1010 Wien“ allein reicht nicht
+function addrOk(v) {
+  const t = oneLine(v), m = t.match(/(?:^|[\s,])((?:[A-Z]{1,3}-)?\d{4,5}\s+[^,\d][^,]*)/);
+  if (!m) return false;
+  return /[A-Za-zÄÖÜäöüß]/.test(t.replace(m[1], ''));
+}
+const ADDR_MSG = 'Bitte die vollständige Anschrift eintragen: Straße (oder Postfach) sowie PLZ und Ort.';
+function markField(el, bad) { el.classList.toggle('invalid', bad); if (bad) el.focus(); }
 const uniqAddr = list => list.filter(x => x[1] && String(x[1]).trim()).filter((x, i, a) => a.findIndex(y => oneLine(y[1]) === oneLine(x[1])) === i);
 const addrLines = v => v.includes('\n') ? v : v.replace(/,\s*(?=\d{4,5}\s)/, '\n');
 function renderAddrChoices(box, choices, question) {
@@ -2236,6 +2247,7 @@ for (const id of ['#invFrom', '#invTo']) $(id).addEventListener('change', () => 
   if (f.intro.value.trim() && f.intro.value.trim() !== invAutoIntro.trim() && !confirm('Du hast die Einleitung selbst geändert. Durch den neuen Satz ersetzen?')) return;
   f.intro.value = next; invAutoIntro = next;
 });
+for (const el of ['#formOffer', '#formInvoice']) $(el).addEventListener('input', e => e.target.classList.remove('invalid'));
 $('#btnInvAddItem').onclick = () => { $('#invItems').insertAdjacentHTML('beforeend', offerItemRow()); $('#invItems .offer-row:last-child .oi-text').focus(); };
 $('#invItems').addEventListener('click', e => { if (e.target.closest('.sub-del')) { e.target.closest('.offer-row').remove(); updateInvLive(); } });
 $('#formInvoice').addEventListener('input', updateInvLive);
@@ -2254,7 +2266,9 @@ $('#btnInvDelete').onclick = async () => {
 $('#btnInvIssue').onclick = async () => {
   const v = readInvoice(), t = invTotals(v);
   if (!(t.grossC > 0)) return invFail(new Error('Der Rechnungsbetrag ist 0 €. Bitte Positionen mit Preis eintragen.'));
-  if (!v.customer || !v.addressLines) return invFail(new Error('Bitte Name und Rechnungsanschrift des Kunden eintragen.'));
+  const fi = $('#formInvoice');
+  if (!v.customer) { markField(fi.customer, true); return invFail(new Error('Bitte den Namen des Kunden eintragen.')); }
+  if (!addrOk(v.addressLines)) { markField(fi.addressLines, true); return invFail(new Error(ADDR_MSG)); }
   if (!confirm(`Rechnung über ${cents(t.grossC)} jetzt ausstellen?\n\nAn:\n${v.customer}\n${v.addressLines}\n\nSie bekommt die nächste Rechnungsnummer und kann danach nicht mehr geändert werden, nur storniert.`)) return;
   try {
     const draft = await saveInvDraft();
