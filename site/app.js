@@ -1448,6 +1448,7 @@ function readOffer() {
   const o = { subject: f.subject.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), jobDate: f.jobDate.value.trim(), salutation: f.salutation.value.trim(),
     intro: f.intro.value.trim(), closing: f.closing.value.trim(), showItems: f.showItems.checked ? 1 : 0, validDays: Math.max(1, Math.round(num(f.validDays.value)) || 14),
     items: [...document.querySelectorAll('#offerItems .offer-row')].map(r => ({ text: r.querySelector('.oi-text').value.trim(), price: num(r.querySelector('.oi-price').value) })).filter(x => x.text) };
+  o.calcNet = Math.round(calcTotals(offerCalc).net * 100) / 100;
   o.net = o.showItems ? Math.round(o.items.reduce((a, x) => a + x.price, 0) * 100) / 100 : num(f.net.value);
   return o;
 }
@@ -1473,6 +1474,10 @@ async function openOffer() {
     $('#offerFor').textContent = `${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}`
       + (saved ? ` · zuletzt gespeichert von ${saved.by || ''}` : ' · Vorschlag aus der Kalkulation');
     $('#offerNoCompany').hidden = !!(co.name && co.street);
+    // Kalkulation seit dem Speichern geändert? Dann Hinweis und Knopf zum Übernehmen
+    const calcNet = calcTotals(offerCalc).net, was = saved ? num(saved.calcNet ?? saved.net) : calcNet;
+    $('#offerStale').hidden = Math.abs(calcNet - was) < 0.01;
+    $('#offerStaleText').textContent = `Die Kalkulation hat sich geändert: jetzt ${eur(calcNet)} netto, im Angebot ${eur(was)}. `;
     $('#offerError').hidden = true;
     $('#btnOfferShare').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'a.pdf', { type: 'application/pdf' })] }));
     updateOfferLive();
@@ -1514,7 +1519,7 @@ async function buildOfferPdf(o, co, ev, c) {
   d.text(L, y, o.customer || '', { font: 'F2', size: 11 }); y += 15;
   for (const s of d.wrap(o.addressLines || '', 250, 'F1', 10)) { d.text(L, y, s, { size: 10 }); y += 13; }
   // Angebotsdaten rechts
-  const date = new Date(o.created || Date.now()), valid = new Date(date.getTime() + (o.validDays || 14) * 864e5);
+  const date = new Date(o.updated || Date.now()), valid = new Date(date.getTime() + (o.validDays || 14) * 864e5);
   const meta = [['Angebot Nr.', o.no || '–'], ['Datum', date.toLocaleDateString('de-AT')], ['Gültig bis', valid.toLocaleDateString('de-AT')]];
   meta.forEach(([k, v], i) => { d.text(R - 95, 150 + i * 14, k, { size: 9, color: grey }); d.text(R, 150 + i * 14, v, { font: 'F2', size: 9, align: 'right' }); });
   y = Math.max(y, 200) + 24;
@@ -1571,6 +1576,12 @@ async function offerPdfFile() {
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]/g, '').trim();
   return new File([bytes], `Angebot ${offerSaved.no} ${safe(offerSaved.customer)}.pdf`.replace(/\s+/g, ' ').trim(), { type: 'application/pdf' });
 }
+$('#btnOfferRefresh').onclick = () => {
+  const d = offerDefaults(offerEv, offerCalc, company || {});
+  $('#offerItems').innerHTML = d.items.map(offerItemRow).join('');
+  $('#formOffer').net.value = String(d.net).replace('.', ',');
+  $('#offerStale').hidden = true; updateOfferLive();
+};
 const offerFail = err => { $('#offerError').textContent = err.message; $('#offerError').hidden = false; };
 $('#btnOfferDownload').onclick = async () => {
   try {

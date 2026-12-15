@@ -245,6 +245,8 @@
     <label>Anrede<input type="text" name="salutation" maxlength="200" placeholder="Sehr geehrte Frau …,"></label>
     <label>Einleitung<textarea name="intro" rows="3" maxlength="2000"></textarea></label>
     <div class="d-label">Leistungen</div>
+    <div class="d-warn" id="offerStale" hidden><span id="offerStaleText"></span>
+      <button type="button" id="btnOfferRefresh">Aus Kalkulation neu übernehmen</button></div>
     <label class="check"><input type="checkbox" name="showItems"> Einzelpreise im Angebot zeigen</label>
     <div id="offerItems" class="offer-items"></div>
     <button type="button" id="btnAddItem">+ Leistung</button>
