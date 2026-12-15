@@ -1415,7 +1415,7 @@ const getCompany = async () => company || (company = (await api('GET', '/api/com
 const plainAccess = (floor, lift) => [floor, lift === 'Ja' ? 'mit Lift' : lift === 'Nein' ? 'ohne Lift' : lift ? 'nur kleiner Lift' : ''].filter(Boolean).join(', ');
 const hrs = v => String(Math.round(v * 100) / 100).replace('.', ',');
 // Leistungen aus der Kalkulation, in Worten für den Kunden
-function offerItemsFromCalc(ev, c) {
+function offerItemsFromCalc(ev, c, pauschal = c.agreedNet > 0) {
   const t = calcTotals(c), price = label => t.sell.find(x => x[0] === label)?.[2] || 0;
   const items = [];
   if (c.workers && c.hours) items.push({ text: `${c.workers} Mitarbeiter, ca. ${hrs(c.hours)} Stunden`, price: price('Arbeit') });
@@ -1427,7 +1427,7 @@ function offerItemsFromCalc(ev, c) {
   if (c.disposalM3) items.push({ text: `Entsorgung inkl. Deponiegebühren, ca. ${hrs(c.disposalM3)} t`, price: price('Entsorgung') });
   if (c.extraSell) items.push({ text: 'Sonstige Leistungen', price: price('Sonstiges') });
   // Vereinbarter Betrag: nur Pauschale, die Leistungen ohne Einzelpreise
-  if (c.agreedNet > 0) return items.filter(x => !x.text.startsWith('Zuschlag')).map(x => ({ ...x, price: 0 }));
+  if (pauschal) return items.filter(x => !x.text.startsWith('Zuschlag')).map(x => ({ ...x, price: 0 }));
   const diff = Math.round((t.net - t.netCalc) * 100) / 100;
   if (diff) items.push({ text: diff < 0 ? 'Nachlass' : 'Pauschale Anpassung', price: diff });
   return items;
@@ -1576,7 +1576,7 @@ async function buildOfferPdf(o, co, ev, c) {
 }
 async function offerPdfFile() {
   const o = readOffer();
-  if (!o.items.length && !o.net) throw new Error('Bitte mindestens eine Leistung oder einen Preis eintragen.');
+  if (!(o.net > 0)) throw new Error('Der Preis ist 0 €. Bitte einen Preis oder Einzelpreise eintragen.');
   // Erst speichern, damit das Angebot seine fortlaufende Nummer bekommt
   offerSaved = (await api('PUT', `/api/events/${encodeURIComponent(offerEv.id)}/offer`, o)).offer;
   $('#offerTitle').textContent = `Angebot ${offerSaved.no}`;
@@ -1607,6 +1607,14 @@ $('#btnOfferCancel').onclick = () => { $('#dlgOffer').close(); if (offerEv) open
 $('#btnAddItem').onclick = () => { $('#offerItems').insertAdjacentHTML('beforeend', offerItemRow()); $('#offerItems .offer-row:last-child .oi-text').focus(); };
 $('#offerItems').addEventListener('click', e => { if (e.target.closest('.sub-del')) { e.target.closest('.offer-row').remove(); updateOfferLive(); } });
 $('#formOffer').addEventListener('input', updateOfferLive);
+// Pauschale abgewählt: Posten bekommen wieder ihre Einzelpreise aus der Kalkulation (Summe = vereinbarter Betrag)
+$('#formOffer').pauschal.addEventListener('change', e => {
+  if (e.target.checked) return;
+  const rows = [...document.querySelectorAll('#offerItems .oi-price')];
+  if (rows.some(x => num(x.value))) return;
+  $('#offerItems').innerHTML = offerItemsFromCalc(offerEv, offerCalc, false).map(offerItemRow).join('');
+  updateOfferLive();
+});
 $('#formOffer').addEventListener('submit', e => e.preventDefault());
 $('#detailBody').addEventListener('click', e => { if (e.target.closest('#btnOffer')) openOffer(); });
 // Firmendaten
