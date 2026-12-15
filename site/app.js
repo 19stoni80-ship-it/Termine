@@ -1215,6 +1215,12 @@ const calcInput = ([k, label, unit, wide], v) => `<label class="${wide ? 'wide' 
 const subRow = (x = {}) => `<div class="sub-row"><input type="text" class="sub-name" placeholder="Firma" value="${esc(x.name || '')}">
   <span class="unit-wrap"><input type="text" inputmode="decimal" class="sub-cost" placeholder="0" value="${x.cost ? String(x.cost).replace('.', ',') : ''}"><span class="unit">€</span></span>
   <button type="button" class="sub-del" aria-label="Entfernen">×</button></div>`;
+// Ändert sich die Entladestelle, wird der Tragezuschlag neu vorgeschlagen
+function wzSetAccess(key, val) {
+  if (wz.c[key] !== val && ['toAddress', 'toFloor', 'toLift'].includes(key)) wz.carryTouched = false;
+  wz.c[key] = val;
+  if (key === 'toAddress' && !val) { wz.c.toFloor = ''; wz.c.toLift = ''; }
+}
 function readCalcForm() {
   const f = $('#formCalc'), c = {};
   for (const [k] of [...CALC_SELL, ...CALC_COST]) c[k] = num(f.elements[k].value);
@@ -1253,7 +1259,9 @@ $('#btnCalcReset').onclick = async () => {
 };
 $('#formCalc').addEventListener('submit', async e => {
   e.preventDefault();
-  try { await putCalc(calcEvent.id, readCalcForm()); $('#dlgCalc').close(); backToDetail(); }
+  // Entladeadresse kommt nur aus dem Assistenten und darf hier nicht verloren gehen
+  const keep = {}; for (const k of ['toAddress', 'toFloor', 'toLift']) if (calcSaved?.[k]) keep[k] = calcSaved[k];
+  try { await putCalc(calcEvent.id, { ...readCalcForm(), ...keep }); $('#dlgCalc').close(); backToDetail(); }
   catch (err) { $('#calcError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#calcError').hidden = false; }
 });
 // Standardsätze
@@ -1349,7 +1357,7 @@ function updateWizardRunning() {
 function wizardApplyInput() {
   const st = WZ_STEPS[wz.i];
   if (st.type === 'amount') wz.c[st.key] = Math.max(0, num($('#wzInput').value));
-  if (st.type === 'text') wz.c[st.key] = $('#wzText').value.trim();
+  if (st.type === 'text') wzSetAccess(st.key, $('#wzText').value.trim());
   if (st.type === 'summary') wz.c.agreedNet = Math.max(0, num($('#wzAgreed').value));
 }
 $('#wzBody').addEventListener('click', e => {
@@ -1357,7 +1365,7 @@ $('#wzBody').addEventListener('click', e => {
   if (b.dataset.d) { wz.c[st.key] = Math.max(st.min, Math.round((num(wz.c[st.key]) + Number(b.dataset.d) * st.step) * 100) / 100); return renderWizard(); }
   if (b.dataset.set !== undefined) { wz.c[st.key] = Number(b.dataset.set); renderWizard(); if (st.type !== 'stepper') wizardNext(); return; }
   if (b.dataset.pick !== undefined) { wz.c[st.key] = Number(b.dataset.pick); renderWizard(); return wizardNext(); }
-  if (b.dataset.str !== undefined) { wz.c[st.key] = b.dataset.str; renderWizard(); return wizardNext(); }
+  if (b.dataset.str !== undefined) { wzSetAccess(st.key, b.dataset.str); renderWizard(); return wizardNext(); }
   if (b.dataset.yes !== undefined) { if (st.key === 'surchargeRate') wz.carryTouched = true; wz.c[st.key] = b.dataset.yes === '1' ? num(wz.rates[st.rate]) : 0; renderWizard(); return wizardNext(); }
 });
 $('#wzBody').addEventListener('input', () => { wizardApplyInput(); updateWizardRunning(); });
