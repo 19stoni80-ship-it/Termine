@@ -1061,9 +1061,9 @@ document.querySelectorAll('input[type=password]').forEach(inp => {
 const VAT = 0.2;
 const RATE_FIELDS = {
   sell: [['rateSell', 'Arbeitsstunde pro Mitarbeiter', '€/Std.'], ['truckSell', 'LKW pro Tag', '€'], ['kmSell', 'Kilometer', '€/km'],
-    ['hvSell', 'Halteverbot (Pauschale)', '€'], ['surchargeSell', 'Zuschlag Tragen ohne Lift ab 2. Stock', '€'], ['disposalSell', 'Entsorgung pro m³', '€/m³']],
+    ['hvSell', 'Halteverbot (Pauschale)', '€'], ['surchargeSell', 'Zuschlag Tragen ohne Lift ab 2. Stock', '€'], ['disposalSell', 'Entsorgung pro Tonne', '€/t']],
   cost: [['rateCost', 'Lohn pro Stunde (mit Nebenkosten)', '€/Std.'], ['truckCost', 'LKW und Sprit pro Tag', '€'],
-    ['hvCost', 'Halteverbot-Gebühr', '€'], ['disposalCost', 'Deponie pro m³', '€/m³']],
+    ['hvCost', 'Halteverbot-Gebühr', '€'], ['disposalCost', 'Deponie pro Tonne', '€/t']],
 };
 let calcRates = null;
 const getRates = async () => calcRates || (calcRates = (await api('GET', '/api/calc-rates')).rates || {});
@@ -1101,14 +1101,14 @@ function calcTotals(c) {
     ['Halteverbot', '', c.hvSell],
     ['Zuschlag Tragen', 'ohne Lift ab 2. Stock', c.surchargeSell],
     ['Material', 'Kartons, Folie usw.', c.materialSell],
-    ['Entsorgung', `${String(c.disposalM3).replace('.', ',')} m³ × ${eur(c.disposalSell)}`, c.disposalM3 * c.disposalSell],
+    ['Entsorgung', `${String(c.disposalM3).replace('.', ',')} t × ${eur(c.disposalSell)}`, c.disposalM3 * c.disposalSell],
     ['Sonstiges', '', c.extraSell],
   ].filter(x => x[2]);
   const cost = [
     ['Lohn', `${c.workers} × ${String(c.hours).replace('.', ',')} Std. × ${eur(c.rateCost)}`, c.workers * c.hours * c.rateCost],
     ['LKW und Sprit', `${c.truckCount} × ${eur(c.truckCost)}`, c.truckCount * c.truckCost],
     ['Halteverbot-Gebühr', '', c.hvCost],
-    ['Deponie', `${String(c.disposalM3).replace('.', ',')} m³ × ${eur(c.disposalCost)}`, c.disposalM3 * c.disposalCost],
+    ['Deponie', `${String(c.disposalM3).replace('.', ',')} t × ${eur(c.disposalCost)}`, c.disposalM3 * c.disposalCost],
     ...(c.subs || []).filter(x => num(x.cost)).map(x => ['Subunternehmen', x.name || '', num(x.cost)]),
     ['Sonstige Kosten', '', c.otherCost],
   ].filter(x => x[2]);
@@ -1157,10 +1157,10 @@ async function renderCalcBox(ev) {
 const CALC_SELL = [['workers', 'Mitarbeiter', ''], ['hours', 'Stunden', 'Std.'], ['rateSell', 'Stundensatz pro Mitarbeiter', '€'],
   ['truckCount', 'Anzahl LKW', ''], ['truckSell', 'LKW pro Tag', '€'], ['km', 'Kilometer', 'km'], ['kmSell', 'pro km', '€'],
   ['hvSell', 'Halteverbot', '€'], ['surchargeSell', 'Zuschlag Tragen', '€'], ['materialSell', 'Material', '€'],
-  ['disposalM3', 'Entsorgung Menge', 'm³'], ['disposalSell', 'Entsorgung pro m³', '€'], ['extraSell', 'Sonstiges', '€'],
+  ['disposalM3', 'Entsorgung Menge', 't'], ['disposalSell', 'Entsorgung pro Tonne', '€/t'], ['extraSell', 'Sonstiges', '€'],
   ['agreedNet', 'Vereinbarter Preis netto (leer = berechnet)', '€', true]];
 const CALC_COST = [['rateCost', 'Lohn pro Stunde', '€'], ['truckCost', 'LKW und Sprit pro LKW', '€'], ['hvCost', 'Halteverbot-Gebühr', '€'],
-  ['disposalCost', 'Deponie pro m³', '€'], ['otherCost', 'Sonstige Kosten', '€']];
+  ['disposalCost', 'Deponie pro Tonne', '€/t'], ['otherCost', 'Sonstige Kosten', '€']];
 const calcInput = ([k, label, unit, wide], v) => `<label class="${wide ? 'wide' : ''}">${esc(label)}<span class="unit-wrap"><input type="text" inputmode="decimal" name="${k}" value="${v ? String(v).replace('.', ',') : ''}" placeholder="0">${unit ? `<span class="unit">${unit}</span>` : ''}</span></label>`;
 const subRow = (x = {}) => `<div class="sub-row"><input type="text" class="sub-name" placeholder="Firma" value="${esc(x.name || '')}">
   <span class="unit-wrap"><input type="text" inputmode="decimal" class="sub-cost" placeholder="0" value="${x.cost ? String(x.cost).replace('.', ',') : ''}"><span class="unit">€</span></span>
