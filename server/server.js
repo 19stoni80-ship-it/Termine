@@ -598,7 +598,7 @@ function cleanCalc(b) {
 }
 
 /* ---------- Rechnungen ---------- */
-const INVOICE_KEYS = ['customer', 'addressLines', 'customerUid', 'subject', 'serviceDate', 'note', 'offerNo'];
+const INVOICE_KEYS = ['customer', 'addressLines', 'customerUid', 'subject', 'intro', 'serviceDate', 'note', 'offerNo'];
 const TAX_RATES = [20, 13, 10, 0];
 // Beträge in Cent, damit nie Rundungsfehler entstehen
 function cleanInvoice(b) {
