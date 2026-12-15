@@ -328,3 +328,8 @@ details.calc[open] > summary { border-bottom: 1px solid var(--line); margin-bott
 .sub-row { grid-template-columns: minmax(0, 1fr) 32px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .sub-row .sub-name { grid-column: 1 / -1; margin-top: 0; }
 .sub-row .unit-wrap input { margin-top: 0; }
+/* Einheit neben dem Feld statt darüber */
+.unit-wrap { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.unit-wrap input { flex: 1 1 auto; margin-top: 0 !important; padding-right: 9px !important; }
+.unit { position: static; transform: none; flex: 0 0 auto; min-width: 2.6em; font-size: .85rem; color: var(--muted); }
+.sub-row .unit-wrap { margin-top: 0; }
