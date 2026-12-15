@@ -145,7 +145,13 @@
 </dialog>
 
 <!-- Foto groß -->
-<dialog id="dlgPhoto" class="photo-dialog"><img id="photoBig" alt="Foto"></dialog>
+<dialog id="dlgPhoto" class="photo-dialog">
+  <div class="photo-stage"><img id="photoBig" alt="Foto"></div>
+  <button type="button" id="photoPrev" class="photo-nav prev" aria-label="Vorheriges Foto">‹</button>
+  <button type="button" id="photoNext" class="photo-nav next" aria-label="Nächstes Foto">›</button>
+  <button type="button" id="photoClose" class="photo-close" aria-label="Schließen">×</button>
+  <div id="photoCount" class="photo-count"></div>
+</dialog>
 
 <!-- Einstellungen -->
 <dialog id="dlgSettings">

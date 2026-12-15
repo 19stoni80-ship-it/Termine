@@ -407,10 +407,42 @@ $('#photoGallery').onchange = e => { addPhotos([...e.target.files]); e.target.va
 $('#photoBox').addEventListener('click', async e => {
   const del = e.target.closest('[data-del]');
   if (del) { if (confirm('Dieses Foto löschen?')) { await deletePhoto(del.dataset.del); renderFormPhotos(); } return; }
-  const img = e.target.closest('[data-photo]'); if (img) showPhoto(img.src);
+  const img = e.target.closest('[data-photo]'); if (img) showPhoto(img);
 });
-function showPhoto(src) { $('#photoBig').src = src; $('#dlgPhoto').showModal(); }
-$('#dlgPhoto').onclick = () => $('#dlgPhoto').close();
+// Foto-Galerie: wischen (Handy), Pfeiltasten oder Pfeil-Knöpfe (PC)
+let gallery = [], galleryIdx = 0;
+function showPhoto(img) {
+  const box = img.closest('.thumbs');
+  gallery = box ? [...box.querySelectorAll('img[data-photo]')].map(x => x.src) : [img.src];
+  galleryIdx = Math.max(0, gallery.indexOf(img.src));
+  showGallery();
+  if (!$('#dlgPhoto').open) $('#dlgPhoto').showModal();
+}
+function showGallery() {
+  $('#photoBig').src = gallery[galleryIdx];
+  const many = gallery.length > 1;
+  $('#photoPrev').hidden = $('#photoNext').hidden = !many;
+  $('#photoCount').textContent = many ? `${galleryIdx + 1} / ${gallery.length}` : '';
+}
+function stepPhoto(d) { if (gallery.length < 2) return; galleryIdx = (galleryIdx + d + gallery.length) % gallery.length; showGallery(); }
+$('#photoPrev').onclick = e => { e.stopPropagation(); stepPhoto(-1); };
+$('#photoNext').onclick = e => { e.stopPropagation(); stepPhoto(1); };
+$('#photoClose').onclick = e => { e.stopPropagation(); $('#dlgPhoto').close(); };
+// Klick neben das Foto schließt, Klick aufs Foto nicht
+$('#dlgPhoto').onclick = e => { if (e.target === $('#dlgPhoto') || e.target.classList.contains('photo-stage')) $('#dlgPhoto').close(); };
+document.addEventListener('keydown', e => {
+  if (!$('#dlgPhoto').open) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); stepPhoto(-1); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); stepPhoto(1); }
+});
+let touchX = null, touchY = null;
+$('#dlgPhoto').addEventListener('touchstart', e => { if (e.touches.length === 1) { touchX = e.touches[0].clientX; touchY = e.touches[0].clientY; } }, { passive: true });
+$('#dlgPhoto').addEventListener('touchend', e => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX, dy = e.changedTouches[0].clientY - touchY;
+  touchX = null;
+  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) stepPhoto(dx < 0 ? 1 : -1);
+});
 async function photoCount(eventId) { return (await photosOf(eventId)).length; }
 
 /* ---------- PDF-Dateien (am Server, bei allen Terminarten) ---------- */
@@ -526,7 +558,7 @@ async function openDetail(id) {
     let list = [];
     try { list = await filesOf(id); } catch {}
     if (!list.length || detailId !== ev.id) continue;
-    const anchor = $('#detailBody .followup') || $('#detailBody .d-foot');
+    const anchor = $('#detailBody .detail > .followup') || $('#detailBody .detail > .d-foot');
     (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
       <ul class="file-list">${list.map(f => fileItem(f, false)).join('')}</ul></div>`);
   }
@@ -539,7 +571,7 @@ async function openDetail(id) {
     let list = [];
     try { list = await photosOf(id); } catch {}
     if (!list.length || detailId !== ev.id) continue;
-    const anchor = $('#detailBody .followup') || $('#detailBody .d-foot');
+    const anchor = $('#detailBody .detail > .followup') || $('#detailBody .detail > .d-foot');
     (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
       <div class="thumbs">${list.map(ph => `<span class="thumb"><img src="${photoUrl(ph.id)}" alt="Foto" loading="lazy" data-photo="${ph.id}"></span>`).join('')}</div></div>`);
   }
@@ -575,7 +607,7 @@ $('#detailBody').addEventListener('click', async e => {
     return;
   }
   const img = e.target.closest('[data-photo]');
-  if (img) return showPhoto(img.src);
+  if (img) return showPhoto(img);
   const link = e.target.closest('.ev-link');
   if (link) { e.preventDefault(); return openDetail(link.dataset.id); }
   const btn = e.target.closest('[data-new]');
