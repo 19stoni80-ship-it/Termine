@@ -1955,9 +1955,11 @@ async function renderInvoiceBox(ev) {
     const lists = await Promise.all(ids.map(id => api('GET', `/api/events/${encodeURIComponent(id)}/invoices`).then(r => r.invoices)));
     if (detailId !== ev.id) return;
     const list = lists.flat();
-    box.innerHTML = `<div class="followup-title">Rechnungen <span class="lock">🔒 nur Admins</span></div>
+    // Mehrtägig: nur eine Gesamtrechnung, neue erst wieder nach einem Storno
+    const multi = seriesIds(ev).length > 1, blocked = multi && list.some(x => x.kind === 'rechnung' && !x.cancelledBy);
+    box.innerHTML = `<div class="followup-title">${multi ? 'Gesamtrechnung für alle Tage' : 'Rechnungen'} <span class="lock">🔒 nur Admins</span></div>
       ${list.length ? `<ul class="inv-list">${list.map(invItem).join('')}</ul>` : ''}
-      <button type="button" class="offer-btn" id="btnInvNew">🧾 Rechnung erstellen</button>`;
+      ${blocked ? '' : `<button type="button" class="offer-btn" id="btnInvNew">🧾 ${multi ? 'Gesamtrechnung erstellen' : 'Rechnung erstellen'}</button>`}`;
   } catch { box.innerHTML = ''; }
 }
 // Leistungsdatum: Tag des Termins, bei mehrtägigen von erstem bis letztem Tag
@@ -1968,19 +1970,22 @@ function serviceDateOf(ev) {
 // Vorschlag aus dem Angebot (eigenes oder der Besichtigung), sonst aus der Kalkulation
 async function invoiceDefaults(ev) {
   const [r, own, co] = await Promise.all([getRates(), getOffer(ev.id).catch(() => null), getCompany()]);
-  let o = own, c = await getCalc(ev.id).catch(() => null);
-  for (const pid of parentIds(ev)) {
-    if (!o) o = await getOffer(pid).catch(() => null);
-    if (!c) c = await getCalc(pid).catch(() => null);
-  }
-  const calc = { ...calcDefaults(ev, r), ...(c || {}) };
+  let o = own;
+  for (const pid of parentIds(ev)) if (!o) o = await getOffer(pid).catch(() => null);
+  // Kalkulationen aller Tage des Auftrags; Tage ohne eigene nutzen die des ersten Tags (nur einmal zählen)
+  const days = seriesIds(ev).map(id => events.find(x => x.id === id)).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
+  const calcs = (await Promise.all(days.map(async d => [d, await getCalc(d.id).catch(() => null)]))).filter(x => x[1]);
+  if (!calcs.length) for (const pid of parentIds(ev)) { const pc = await getCalc(pid).catch(() => null); if (pc) { calcs.push([ev, pc]); break; } }
   const typeName = ev.type === 'besichtigung' ? 'Besichtigung' : typeById(ev.type).name;
   let items = [];
   if (o) {
     const head = `${o.pauschal ? 'Pauschalpreis' : 'Leistungen'} laut Angebot Nr. ${o.no}${o.subject ? `: ${o.subject.replace(/^Angebot\s*/i, '')}` : ''}`;
     if (o.showItems && !o.pauschal) items = (o.items || []).map(x => ({ text: x.text, price: x.price }));
     else items = [{ text: head, price: o.net }, ...(o.items || []).map(x => ({ text: x.text, price: 0 }))];
-  } else if (c) items = offerItemsFromCalc(ev, calc, false);
+  } else for (const [d, dc] of calcs) {
+    const its = offerItemsFromCalc(d, { ...calcDefaults(d, r), ...dc }, false);
+    items.push(...(calcs.length > 1 ? its.map(x => ({ ...x, text: `${dAt(d.date)}: ${x.text}` })) : its));
+  }
   return {
     subject: `Rechnung ${o?.subject ? o.subject.replace(/^Angebot\s*/i, '') : typeName}`.trim(),
     customer: o?.customer || ev.customer || '', addressLines: o?.addressLines || ev.fromAddress || ev.address || '', customerUid: '',
@@ -2197,7 +2202,7 @@ $('#detailBody').addEventListener('click', async e => {
   const ev = events.find(x => x.id === detailId); if (!ev) return;
   if (e.target.closest('#btnInvNew')) {
     try {
-      const have = await activeInvoices(ev);
+      const have = seriesIds(ev).length > 1 ? [] : await activeInvoices(ev);
       if (have.length && !confirm(`Für diesen Auftrag gibt es schon: ${have.map(x => `${invLabel(x)} (${cents(x.grossC)})`).join(', ')}.\n\nTrotzdem eine weitere Rechnung erstellen?`)) return;
     } catch {}
     openInvoice(null, ev, ev.id);

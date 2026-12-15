@@ -466,8 +466,11 @@ async function handle(req, res) {
       if (m === 'GET') return send(res, 200, { invoices: Object.values(db.invoices).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created) });
       if (m === 'POST') {
         if (!ev) fail(404, 'Termin nicht gefunden');
+        // Mehrtägiger Auftrag: genau eine Gesamtrechnung, sie hängt am ersten Tag
+        const orderId = ev.series || eventId, rootId = db.events[orderId] ? orderId : eventId;
+        if (ev.series) checkOneInvoice(orderId);
         const id = newId();
-        db.invoices[id] = { id, eventId, status: 'entwurf', kind: 'rechnung', ...cleanInvoice(await readJson(req)),
+        db.invoices[id] = { id, eventId: rootId, orderId, status: 'entwurf', kind: 'rechnung', ...cleanInvoice(await readJson(req)),
           eventTitle: String(ev.customer || ev.title || '').slice(0, 200), eventDate: ev.date, created: now(), by: me.name };
         save(); return send(res, 200, { invoice: db.invoices[id] });
       }
@@ -487,6 +490,7 @@ async function handle(req, res) {
       }
       if (r[2] === 'issue' && m === 'POST') {
         if (!draft) fail(409, 'Diese Rechnung ist schon ausgestellt');
+        if (inv.orderId && db.events[inv.eventId]?.series) checkOneInvoice(inv.orderId, inv.id);
         if (!(inv.grossC > 0)) fail(400, 'Der Rechnungsbetrag ist 0 €. Bitte Positionen mit Preis eintragen.');
         if (inv.grossC > 40000 && !(inv.customer && inv.addressLines)) fail(400, 'Ab 400 € brutto müssen Name und Anschrift des Kunden auf der Rechnung stehen.');
         if (!inv.serviceDate) fail(400, 'Bitte das Leistungsdatum eintragen.');
@@ -607,6 +611,11 @@ function cleanInvoice(b) {
   out.taxC = Math.round(out.netC * out.taxRate / 100);
   out.grossC = out.netC + out.taxC;
   return out;
+}
+// Mehrtägiger Auftrag: nur eine Gesamtrechnung (Entwurf oder ausgestellt, nicht storniert)
+function checkOneInvoice(orderId, except) {
+  const have = Object.values(db.invoices).find(x => x.id !== except && (x.orderId || x.eventId) === orderId && x.kind === 'rechnung' && !x.cancelledBy);
+  if (have) fail(409, `Für diesen Auftrag gibt es schon ${have.no ? `die Rechnung ${have.no}` : 'einen Rechnungsentwurf'}. Bei mehreren Tagen gibt es nur eine Gesamtrechnung.`);
 }
 const viennaDay = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'Europe/Vienna' });
 // Nächste Nummer: eingestellt oder z. B. 2026-0001; neues Jahr → wieder bei 1
