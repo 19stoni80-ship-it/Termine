@@ -2102,7 +2102,7 @@ async function buildInvoicePdf(inv, coRaw) {
   const date = inv.date || todayIso(), due = parseDate(date); due.setDate(due.getDate() + (inv.payDays || 0));
   const meta = storno
     ? [['Storno Nr.', inv.no], ['Datum', dAt(date)], ['zu Rechnung', inv.refNo], ['vom', dAt(inv.refDate)]]
-    : [['Rechnung Nr.', inv.no || 'Entwurf'], ['Rechnungsdatum', dAt(date)], ['Leistungsdatum', inv.serviceDate || ''], ['Zahlbar bis', inv.payDays ? due.toLocaleDateString('de-AT') : 'sofort']];
+    : [['Rechnung Nr.', inv.no || 'Entwurf'], ['Rechnungsdatum', dAt(date)], ['Leistungsdatum', inv.serviceDate || ''], [inv.payDays ? 'Zahlbar bis' : 'Fällig', inv.payDays ? due.toLocaleDateString('de-AT') : 'sofort nach Erhalt']];
   let my = 222;
   for (const [key, v] of meta) {
     const lines = d.wrap(v || '–', 105, 'F2', 9);
@@ -2142,7 +2142,8 @@ async function buildInvoicePdf(inv, coRaw) {
   // Zahlung und Hinweis
   const acct = [co.iban && `IBAN ${co.iban}`, co.bic && `BIC ${co.bic}`, co.bank].filter(Boolean).join(', ');
   const pay = storno ? 'Der Betrag wird mit der stornierten Rechnung verrechnet bzw. rückerstattet.'
-    : `${inv.payDays ? `Bitte überweisen Sie den Rechnungsbetrag bis ${due.toLocaleDateString('de-AT')} ohne Abzug` : 'Der Rechnungsbetrag ist sofort ohne Abzug fällig'}${acct ? ` auf unser Konto ${acct}` : ''}. Bitte geben Sie als Verwendungszweck die Rechnungsnummer ${inv.no || ''} an.`;
+    : (inv.payDays ? `Bitte überweisen Sie den Rechnungsbetrag bis ${due.toLocaleDateString('de-AT')} ohne Abzug${acct ? ` auf unser Konto ${acct}` : ''}.`
+      : `Der Rechnungsbetrag ist sofort nach Erhalt der Rechnung ohne Abzug fällig.${acct ? ` Bitte überweisen Sie ihn auf unser Konto ${acct}.` : ''}`) + ` Bitte geben Sie als Verwendungszweck die Rechnungsnummer ${inv.no || ''} an.`;
   const text = [pay, storno ? '' : inv.note].filter(Boolean).join('\n\n');
   // Zahlen mit Code (EPC-QR): nur Rechnungen mit gültiger IBAN; in der Vorschau als Muster
   const QS = 82, withQr = !storno && t.grossC > 0 && t.grossC <= 99999999999 && window.QR && QR.ibanOk(co.iban);
