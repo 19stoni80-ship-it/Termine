@@ -321,14 +321,22 @@ form.type.addEventListener('change', () => { updateExtraFields(); renderFormPhot
 $('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf(formEventId).catch(() => {}); deleteFilesOf(formEventId).catch(() => {}); formIsNew = false; } });
 form.addEventListener('input', e => e.target.classList.remove('invalid'));
 $('#btnCancel').onclick = () => $('#dlgEvent').close();
+// Termine am Server löschen (Fotos und PDFs löscht der Server mit)
+async function deleteEvents(ids) {
+  for (const id of ids) {
+    await api('DELETE', '/api/events/' + encodeURIComponent(id));
+    events = events.filter(x => x.id !== id);
+  }
+  cacheData(); render();
+}
+const rootWarning = (id, others) => others ? ` Die Fotos und PDFs liegen bei diesem ersten Tag und verschwinden dann auch bei den ${others} anderen Tagen.` : '';
 $('#btnDelete').onclick = async () => {
+  if (!editingId) return;
   const others = events.filter(x => x.series === editingId && x.id !== editingId).length;
-  const ask = others ? `Diesen Tag wirklich löschen? Die Fotos und PDFs liegen bei diesem ersten Tag und verschwinden dann auch bei den ${others} anderen Tagen.` : 'Diesen Termin wirklich löschen?';
-  if (!editingId || !confirm(ask)) return;
-  try { await api('DELETE', '/api/events/' + encodeURIComponent(editingId)); }
+  if (!confirm((others ? 'Diesen Tag wirklich löschen?' : 'Diesen Termin wirklich löschen?') + rootWarning(editingId, others))) return;
+  try { await deleteEvents([editingId]); }
   catch (err) { $('#formError').textContent = 'Löschen hat nicht geklappt: ' + err.message; $('#formError').hidden = false; return; }
-  events = events.filter(x => x.id !== editingId);
-  cacheData(); $('#dlgEvent').close(); render();
+  $('#dlgEvent').close();
 };
 
 
@@ -603,6 +611,32 @@ copyForm.addEventListener('submit', async e => {
   render();
   openDetail(detailId);
 });
+
+/* ---------- Löschen aus der Termin-Ansicht ---------- */
+$('#btnDetailDelete').onclick = async () => {
+  const ev = events.find(x => x.id === detailId); if (!ev) return;
+  const days = seriesOf(ev);
+  if (days.length > 1) {
+    const others = ev.series === ev.id ? days.length - 1 : 0;
+    $('#deleteText').textContent = `Dieser Termin geht über ${days.length} Tage (${days.map(fmtDay).join(', ')}). Was soll gelöscht werden?` + rootWarning(ev.id, others).replace(' Die', ' Hinweis: Die').replace('verschwinden dann auch', 'verschwinden beim Löschen dieses Tages auch');
+    $('#btnDelAll').textContent = `Alle ${days.length} Tage`;
+    $('#dlgDetail').close(); $('#dlgDelete').showModal();
+    return;
+  }
+  if (!confirm(`Diesen Termin wirklich löschen?\n${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}`)) return;
+  try { await deleteEvents([ev.id]); $('#dlgDetail').close(); }
+  catch (err) { alert('Löschen hat nicht geklappt: ' + err.message); }
+};
+async function deleteFromDialog(all) {
+  const ev = events.find(x => x.id === detailId); if (!ev) return;
+  const ids = all ? seriesOf(ev).map(x => x.id) : [ev.id];
+  try { await deleteEvents(ids); }
+  catch (err) { alert('Löschen hat nicht ganz geklappt: ' + err.message); }
+  $('#dlgDelete').close();
+}
+$('#btnDelOne').onclick = () => deleteFromDialog(false);
+$('#btnDelAll').onclick = () => deleteFromDialog(true);
+$('#btnDelCancel').onclick = () => { $('#dlgDelete').close(); openDetail(detailId); };
 
 $('#btnDetailEdit').onclick = () => { $('#dlgDetail').close(); openForm(events.find(x => x.id === detailId)); };
 

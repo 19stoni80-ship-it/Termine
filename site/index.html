@@ -96,10 +96,23 @@
 <dialog id="dlgDetail">
   <div id="detailBody"></div>
   <div class="actions">
-    <span class="spacer"></span>
+    <button type="button" id="btnDetailDelete" class="danger">🗑 Löschen</button>
     <button type="button" id="btnDetailCopy">📋 Kopieren</button>
+    <span class="spacer"></span>
     <button type="button" id="btnDetailClose">Schließen</button>
     <button type="button" id="btnDetailEdit" class="primary">Bearbeiten</button>
+  </div>
+</dialog>
+
+<!-- Mehrtägigen Termin löschen -->
+<dialog id="dlgDelete">
+  <h3>Termin löschen</h3>
+  <p id="deleteText"></p>
+  <div class="actions">
+    <button type="button" id="btnDelOne" class="danger">Nur diesen Tag</button>
+    <button type="button" id="btnDelAll" class="danger">Alle Tage</button>
+    <span class="spacer"></span>
+    <button type="button" id="btnDelCancel">Abbrechen</button>
   </div>
 </dialog>
 
