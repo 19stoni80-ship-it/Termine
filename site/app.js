@@ -1857,6 +1857,7 @@ async function parentOfferPdf(parentId) {
   } catch (err) { alert('Das Angebot konnte nicht erstellt werden: ' + err.message); }
 }
 async function offerPdfFile() {
+  $('#offerError').hidden = true;
   const o = readOffer();
   const fo = $('#formOffer');
   if (!o.customer) { markField(fo.customer, true); throw new Error('Bitte den Namen des Kunden eintragen.'); }
@@ -1941,7 +1942,7 @@ $('#formCompany').addEventListener('submit', async e => {
 const oneLine = v => String(v || '').trim().replace(/\s*\n\s*/g, ', ');
 // Vollständige Anschrift: PLZ und Ort plus Straße (oder Postfach); „1010 Wien“ allein reicht nicht
 function addrOk(v) {
-  const t = oneLine(v), m = t.match(/(?:^|[\s,])((?:[A-Z]{1,3}-)?\d{4,5}\s+[^,\d][^,]*)/);
+  const t = oneLine(v).replace(/(^|[\s,])(Österreich|Oesterreich|Austria|Deutschland|Germany|Schweiz|Italien|Ungarn|Tschechien|Slowakei|Slowenien)\.?(?=$|[\s,])/gi, '$1'), m = t.match(/(?:^|[\s,])((?:[A-Z]{1,3}-)?\d{4,5}\s+[^,\d][^,]*)/);
   if (!m) return false;
   return /[A-Za-zÄÖÜäöüß]/.test(t.replace(m[1], ''));
 }
@@ -1957,7 +1958,7 @@ function renderAddrChoices(box, choices, question) {
 function addrChoiceClick(box, field) {
   box.addEventListener('click', e => {
     const b = e.target.closest('[data-addr]'); if (!b) return;
-    field().value = addrLines(box._choices?.[Number(b.dataset.addr)]?.[1] || ''); field().focus();
+    field().value = addrLines(box._choices?.[Number(b.dataset.addr)]?.[1] || ''); field().classList.remove('invalid'); field().focus();
   });
 }
 

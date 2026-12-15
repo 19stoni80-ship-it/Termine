@@ -623,7 +623,7 @@ function checkOneInvoice(orderId, except) {
 }
 // Vollständige Anschrift: PLZ und Ort plus Straße (oder Postfach), wie in der App
 function addrOk(v) {
-  const t = String(v || '').trim().replace(/\s*\n\s*/g, ', '), m = t.match(/(?:^|[\s,])((?:[A-Z]{1,3}-)?\d{4,5}\s+[^,\d][^,]*)/);
+  const t = String(v || '').trim().replace(/\s*\n\s*/g, ', ').replace(/(^|[\s,])(Österreich|Oesterreich|Austria|Deutschland|Germany|Schweiz|Italien|Ungarn|Tschechien|Slowakei|Slowenien)\.?(?=$|[\s,])/gi, '$1'), m = t.match(/(?:^|[\s,])((?:[A-Z]{1,3}-)?\d{4,5}\s+[^,\d][^,]*)/);
   return !!m && /[A-Za-zÄÖÜäöüß]/.test(t.replace(m[1], ''));
 }
 const ADDR_MSG = 'Bitte die vollständige Anschrift eintragen: Straße (oder Postfach) sowie PLZ und Ort.';
