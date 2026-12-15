@@ -19,7 +19,7 @@ fs.mkdirSync(FILE_DIR, { recursive: true });
 fs.mkdirSync(VIDEO_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false } };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -249,11 +249,17 @@ async function handle(req, res) {
       return send(res, 200, { event: ev });
     }
     if (m === 'DELETE') {
+      const ev0 = db.events[id];
       delete db.events[id];
       for (const ph of Object.values(db.photos)) if (ph.eventId === id) removePhoto(ph.id);
       for (const f of Object.values(db.files)) if (f.eventId === id) removeFile(f.id);
       for (const v of Object.values(db.videos)) if (v.eventId === id) removeVideo(v.id);
       delete db.calcs[id]; delete db.offers[id];
+      // Reservierter Folgetermin gelöscht und kein anderer da: Fotos und Videos der Besichtigung löschen
+      const visit = db.events[ev0?.fromVisit];
+      if (db.retention.live && visit && visit.type === 'besichtigung' && !followUps(visit.id).length) {
+        const n = deleteMediaOf(visit.id); console.log(`Folgetermin gelöscht: ${n.photos} Fotos und ${n.videos} Videos der Besichtigung gelöscht`);
+      }
       save();
       return send(res, 200, {});
     }
@@ -274,7 +280,7 @@ async function handle(req, res) {
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/photos$/))) {
     const eventId = r[1];
     if (!canUseData(eventId, me)) fail(404, 'Termin nicht gefunden');
-    if (m === 'GET') return send(res, 200, { photos: Object.values(db.photos).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created) });
+    if (m === 'GET') return send(res, 200, { photos: Object.values(db.photos).filter(x => x.eventId === eventId).sort((a, b) => a.created - b.created).map(x => ({ ...x, deleteAt: deleteAt(x, 'photo') })) });
     if (m === 'POST') {
       const buf = await readBody(req, 8 * 1024 * 1024);
       if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) fail(400, 'Nur JPEG-Fotos');
@@ -296,11 +302,28 @@ async function handle(req, res) {
     }
   }
 
+  /* Automatisches Löschen von Fotos und Videos (Speicherplatz und Datenschutz) */
+  if (p === '/api/retention') {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    if (m === 'PUT') { const b = await readJson(req); db.retention.live = !!b.live; db.retention.switchedBy = me.name; db.retention.switched = now(); save(); if (db.retention.live) retentionRun(); }
+    const plan = retentionPlan();
+    return send(res, 200, { live: !!db.retention.live, lastRun: db.retention.lastRun || null, due: { photos: plan.photos.length, videos: plan.videos.length } });
+  }
+  if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/no-order$/)) && m === 'POST') {
+    // Besichtigung ohne Auftrag: Fotos und Videos sofort löschen (nach Rückfrage in der App)
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    const ev = db.events[r[1]]; if (!ev || ev.type !== 'besichtigung') fail(404, 'Besichtigung nicht gefunden');
+    if (followUps(ev.id).length) fail(409, 'Zu dieser Besichtigung gibt es schon einen Folgetermin');
+    const n = deleteMediaOf(ev.id); ev.noOrder = now(); save();
+    console.log(`Kein Auftrag: ${n.photos} Fotos und ${n.videos} Videos einer Besichtigung gelöscht`);
+    return send(res, 200, { deleted: n });
+  }
+
   /* Videos: werden in Stücken hochgeladen (geht auch über langsame Verbindungen und Proxys) */
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/videos$/))) {
     const eventId = r[1];
     if (!canUseData(eventId, me)) fail(404, 'Termin nicht gefunden');
-    if (m === 'GET') return send(res, 200, { videos: videosOf(eventId) });
+    if (m === 'GET') return send(res, 200, { videos: videosOf(eventId).map(x => ({ ...x, deleteAt: deleteAt(x, 'video') })) });
     if (m === 'POST') { // Hochladen beginnen
       cleanupVideoUploads();
       const b = await readJson(req);
@@ -502,6 +525,76 @@ function removeVideo(id) {
 function cleanupVideoUploads() {
   for (const v of Object.values(db.videos)) if (!v.done && now() - (v.touched || v.created) > 6 * 3600e3) removeVideo(v.id);
 }
+/* ---------- Aufbewahrung: wann Fotos und Videos gelöscht werden ---------- */
+const DAY = 864e5, KEEP = { video: 91 * DAY, photo: 365 * DAY };
+const ORDER_TYPES = ['uebersiedlung', 'raeumung'];
+const dayEnd = d => { const t = Date.parse(d + 'T23:59:59'); return Number.isFinite(t) ? t : null; };
+const followUps = visitId => Object.values(db.events).filter(e => e.fromVisit === visitId && ORDER_TYPES.includes(e.type));
+// Letzter Einsatztag eines Termins samt Serie
+function lastDay(ev) {
+  const root = ev.series || ev.id;
+  const days = Object.values(db.events).filter(e => e.id === ev.id || e.series === root).map(e => dayEnd(e.date)).filter(Boolean);
+  return days.length ? Math.max(...days) : null;
+}
+// Besichtigung ohne Auftrag: 30 Tage nach dem Besichtigungstermin
+function noOrderSince(visit) { const end = dayEnd(visit.date); return end ? end + 30 * DAY : null; }
+// Löschzeitpunkt (ms) oder null = bleibt (vorerst) gespeichert
+function deleteAt(item, kind) {
+  const ev = db.events[item.eventId];
+  if (!ev || !dayEnd(ev.date)) return null; // unbekannt: nie anfassen
+  const byAge = owner => { const ld = lastDay(owner); return ld ? Math.max(item.created + KEEP[kind], ld) : null; };
+  if (ev.type === 'besichtigung') {
+    if (ev.noOrder) return now();
+    const fu = followUps(ev.id);
+    if (!fu.length) {
+      // Ein anderer, noch kommender Termin aus der Besichtigung (z. B. Angebot schreiben): abwarten
+      const later = Object.values(db.events).filter(e => e.fromVisit === ev.id).map(e => dayEnd(e.date)).filter(Boolean);
+      const since = noOrderSince(ev);
+      return since && later.length ? Math.max(since, ...later) : since;
+    }
+    if (fu.some(e => e.status === 'reserviert')) return null; // reserviert: alles bleibt
+    return Math.max(...fu.map(byAge).filter(Boolean), byAge(ev) || 0) || null;
+  }
+  if (ev.status === 'reserviert') return null;
+  const root = ev.series && db.events[ev.series] ? db.events[ev.series] : ev;
+  return byAge(root);
+}
+function retentionPlan() {
+  const t = now();
+  return {
+    photos: Object.values(db.photos).filter(x => { const d = deleteAt(x, 'photo'); return d && d <= t; }),
+    videos: Object.values(db.videos).filter(x => x.done).filter(x => { const d = deleteAt(x, 'video'); return d && d <= t; }),
+  };
+}
+function deleteMediaOf(eventId) {
+  let photos = 0, videos = 0;
+  for (const x of Object.values(db.photos)) if (x.eventId === eventId) { removePhoto(x.id); photos++; }
+  for (const x of Object.values(db.videos)) if (x.eventId === eventId) { removeVideo(x.id); videos++; }
+  recount(eventId); return { photos, videos };
+}
+function recount(eventId) {
+  const ev = db.events[eventId]; if (!ev) return;
+  ev.photos = Object.values(db.photos).filter(x => x.eventId === eventId).length;
+  ev.videos = videosOf(eventId).length;
+}
+// Einmal am Tag (und beim Start): fällige Fotos und Videos löschen; im Probebetrieb nur zählen
+function retentionRun() {
+  try {
+    cleanupVideoUploads();
+    const plan = retentionPlan(), live = !!db.retention.live;
+    if (live) {
+      const touched = new Set();
+      for (const x of plan.photos) { touched.add(x.eventId); removePhoto(x.id); }
+      for (const x of plan.videos) { touched.add(x.eventId); removeVideo(x.id); }
+      touched.forEach(recount);
+    }
+    db.retention.lastRun = { at: now(), live, photos: plan.photos.length, videos: plan.videos.length };
+    save();
+    console.log(`Aufbewahrung${live ? '' : ' (Probelauf)'}: ${plan.photos.length} Fotos und ${plan.videos.length} Videos ${live ? 'gelöscht' : 'wären fällig'}`);
+  } catch (err) { console.error('Aufbewahrung fehlgeschlagen', err); }
+}
+setTimeout(retentionRun, 60 * 1000);
+setInterval(retentionRun, 24 * 3600 * 1000);
 function removePhoto(id) {
   delete db.photos[id];
   fs.rmSync(path.join(PHOTO_DIR, id + '.jpg'), { force: true });

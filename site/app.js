@@ -347,11 +347,16 @@ async function deleteEvents(ids) {
 }
 const visitWarning = id => { const n = events.filter(x => x.fromVisit === id).length;
   return n ? `\n\nAchtung: Zu dieser Besichtigung gibt es ${n === 1 ? 'einen Folgetermin' : n + ' Folgetermine'}. Fotos, Videos, PDFs, Kalkulation und Angebot der Besichtigung sind dann auch dort weg.` : ''; };
+// Einziger Auftrag zu einer Besichtigung: deren Fotos und Videos gehen beim Löschen mit
+const followWarning = id => { const ev = events.find(x => x.id === id);
+  if (!ev?.fromVisit || !['uebersiedlung', 'raeumung'].includes(ev.type)) return '';
+  const others = events.filter(x => x.fromVisit === ev.fromVisit && x.id !== id && ['uebersiedlung', 'raeumung'].includes(x.type) && x.series !== id).length;
+  return others ? '' : '\n\nHinweis: Das ist der einzige Auftrag zu dieser Besichtigung. Fotos und Videos der Besichtigung werden dann ebenfalls gelöscht.'; };
 const rootWarning = (id, others) => others ? ` Die Fotos und PDFs liegen bei diesem ersten Tag und verschwinden dann auch bei den ${others} anderen Tagen.` : '';
 $('#btnDelete').onclick = async () => {
   if (!editingId) return;
   const others = events.filter(x => x.series === editingId && x.id !== editingId).length;
-  if (!confirm((others ? 'Diesen Tag wirklich löschen?' : 'Diesen Termin wirklich löschen?') + rootWarning(editingId, others) + visitWarning(editingId))) return;
+  if (!confirm((others ? 'Diesen Tag wirklich löschen?' : 'Diesen Termin wirklich löschen?') + rootWarning(editingId, others) + visitWarning(editingId) + followWarning(editingId))) return;
   try { await deleteEvents([editingId]); }
   catch (err) { $('#formError').textContent = 'Löschen hat nicht geklappt: ' + err.message; $('#formError').hidden = false; return; }
   $('#dlgEvent').close();
@@ -449,6 +454,35 @@ $('#dlgPhoto').addEventListener('touchend', e => {
   touchX = null;
   if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) stepPhoto(dx < 0 ? 1 : -1);
 });
+// Wann werden diese Fotos/Videos automatisch gelöscht?
+function keepHint(list, what) {
+  const ds = list.map(x => x.deleteAt);
+  if (ds.some(d => d == null)) return list.length ? `<div class="keep-hint">${what} bleiben gespeichert, solange der Folgetermin reserviert ist.</div>` : '';
+  const d = Math.min(...ds);
+  return `<div class="keep-hint">🗓 ${what} werden ${d <= Date.now() ? 'beim nächsten Durchlauf' : 'ab ' + new Date(d).toLocaleDateString('de-AT')} automatisch gelöscht.</div>`;
+}
+$('#detailBody').addEventListener('click', async e => {
+  if (!e.target.closest('#btnNoOrder')) return;
+  const ev = events.find(x => x.id === detailId); if (!ev) return;
+  if (!confirm(`Kein Auftrag von ${eventTitle(ev)}?\n\nAlle Fotos und Videos dieser Besichtigung werden sofort und endgültig gelöscht. Termin, Kalkulation, Angebot und PDFs bleiben.`)) return;
+  try { await api('POST', `/api/events/${encodeURIComponent(ev.id)}/no-order`); await loadAll(); openDetail(ev.id); }
+  catch (err) { alert('Löschen hat nicht geklappt: ' + err.message); }
+});
+// Einstellungen: automatisches Löschen (Probebetrieb oder eingeschaltet)
+async function renderRetention() {
+  const box = $('#retentionBox'); box.hidden = me?.role !== 'admin'; if (box.hidden) return;
+  try {
+    const r = await api('GET', '/api/retention');
+    const due = `${r.due.photos} Fotos und ${r.due.videos} Videos`;
+    $('#retentionInfo').innerHTML = r.live ? `<b>Eingeschaltet.</b> Derzeit fällig: ${due}.` : `<b>Probebetrieb:</b> Es wird noch nichts gelöscht. Würde jetzt gelöscht: ${due}.`;
+    $('#btnRetention').textContent = r.live ? 'Automatisches Löschen ausschalten' : 'Automatisches Löschen einschalten';
+    $('#btnRetention').className = r.live ? '' : 'primary';
+    $('#btnRetention').onclick = async () => {
+      if (!r.live && !confirm(`Automatisches Löschen einschalten?\n\nDanach löscht der Server einmal am Tag fällige Fotos und Videos endgültig. Jetzt fällig: ${due}.`)) return;
+      await api('PUT', '/api/retention', { live: !r.live }); renderRetention();
+    };
+  } catch { box.hidden = true; }
+}
 async function photoCount(eventId) { return (await photosOf(eventId)).length; }
 
 /* ---------- Videos: Hochladen in Stücken mit Fortschritt, Abspielen in der App ---------- */
@@ -674,16 +708,18 @@ async function openDetail(id) {
   }
   if ($('#calcBox')) renderCalcBox(ev);
   // Videos des Termins und ggf. der Besichtigung
+  let ownMedia = 0;
   const vGroups = [[ev.id, 'Videos']];
   if (ev.series && ev.series !== ev.id) vGroups.push([ev.series, 'Videos vom ersten Tag']);
   if (ev.fromVisit) vGroups.push([ev.fromVisit, 'Videos der Besichtigung']);
   for (const [id, label] of vGroups) {
     let list = [];
     try { list = await videosOf(id); } catch {}
+    if (id === ev.id) ownMedia += list.length;
     if (!list.length || detailId !== ev.id) continue;
     const anchor = $('#detailBody .detail > .followup') || $('#detailBody .detail > .d-foot');
     (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
-      <div class="thumbs">${list.map(v => videoTile(v, false)).join('')}</div></div>`);
+      ${keepHint(list, 'Videos')}<div class="thumbs">${list.map(v => videoTile(v, false)).join('')}</div></div>`);
   }
   // Fotos des Termins und ggf. der Besichtigung
   const groups = [[ev.id, 'Fotos']];
@@ -692,10 +728,18 @@ async function openDetail(id) {
   for (const [id, label] of groups) {
     let list = [];
     try { list = await photosOf(id); } catch {}
+    if (id === ev.id) ownMedia += list.length;
     if (!list.length || detailId !== ev.id) continue;
     const anchor = $('#detailBody .detail > .followup') || $('#detailBody .detail > .d-foot');
     (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
-      <div class="thumbs">${list.map(ph => `<span class="thumb"><img src="${photoUrl(ph.id)}" alt="Foto" loading="lazy" data-photo="${ph.id}"></span>`).join('')}</div></div>`);
+      ${keepHint(list, 'Fotos')}<div class="thumbs">${list.map(ph => `<span class="thumb"><img src="${photoUrl(ph.id)}" alt="Foto" loading="lazy" data-photo="${ph.id}"></span>`).join('')}</div></div>`);
+  }
+  // Besichtigung ohne Auftrag: Fotos und Videos sofort löschen (nur Admins)
+  if (me?.role === 'admin' && ev.type === 'besichtigung' && ownMedia && detailId === ev.id
+    && !events.some(x => x.fromVisit === ev.id && ['uebersiedlung', 'raeumung'].includes(x.type))) {
+    const anchor = $('#detailBody .detail > .followup') || $('#detailBody .detail > .d-foot');
+    (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend',
+      '<button type="button" class="danger no-order-btn" id="btnNoOrder">🚫 Kein Auftrag: Fotos und Videos jetzt löschen</button>');
   }
 }
 $('#btnDetailClose').onclick = () => $('#dlgDetail').close();
@@ -834,7 +878,7 @@ $('#btnDetailDelete').onclick = async () => {
     $('#dlgDetail').close(); $('#dlgDelete').showModal();
     return;
   }
-  if (!confirm(`Diesen Termin wirklich löschen?\n${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}` + visitWarning(ev.id))) return;
+  if (!confirm(`Diesen Termin wirklich löschen?\n${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}` + visitWarning(ev.id) + followWarning(ev.id))) return;
   try { await deleteEvents([ev.id]); $('#dlgDetail').close(); }
   catch (err) { alert('Löschen hat nicht geklappt: ' + err.message); }
 };
@@ -863,6 +907,7 @@ async function openSettings() {
   $('#btnUsers').hidden = me?.role !== 'admin';
   $('#btnRates').hidden = me?.role !== 'admin';
   $('#btnCompany').hidden = me?.role !== 'admin';
+  renderRetention();
   $('#btnExport').hidden = me?.role !== 'admin';
   const local = store.get('events', []);
   const lp = await localPhotos();
