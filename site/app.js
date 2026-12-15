@@ -613,8 +613,13 @@ $('#detailBody').addEventListener('click', async e => {
   const btn = e.target.closest('[data-new]');
   if (btn) {
     const visit = events.find(x => x.id === detailId);
+    const preset = followUpPreset(visit, btn.dataset.new);
+    // Entladeadresse aus der Kalkulation der Besichtigung übernehmen
+    if (btn.dataset.new === 'uebersiedlung' && me?.role === 'admin') {
+      try { const c = await getCalc(visit.id); if (c?.toAddress) Object.assign(preset, { toAddress: c.toAddress, toFloor: c.toFloor || '', toLift: c.toLift || '' }); } catch {}
+    }
     $('#dlgDetail').close();
-    openForm(null, followUpPreset(visit, btn.dataset.new));
+    openForm(null, preset);
     $('#formTitle').textContent = `${typeById(btn.dataset.new).name} aus Besichtigung anlegen`;
   }
 });
@@ -1110,14 +1115,14 @@ const num = v => {
   else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
   const n = parseFloat(t); return Number.isFinite(n) ? n : 0;
 };
+// Zuschlag Tragen: irgendeine Adresse ab dem 1. Stock ohne (großen) Lift
+const needsCarry = pairs => pairs.some(([f, l]) => f && floorLevel(f) >= 1 && (l === 'Nein' || (l || '').startsWith('Ja, aber klein')));
 const TRUCK_TYPES = ['uebersiedlung', 'transport', 'raeumung', 'punsch', 'wahlplakat', 'hv'];
 // Vorschlag aus dem Termin und den Standardsätzen
 function calcDefaults(ev, r) {
   const hours = Math.max(0, (toMin(ev.end) - toMin(ev.start)) / 60);
   const hv = ev.type === 'hv' || [ev.noParking, ev.fromNoParking, ev.toNoParking].includes('Ja');
-  // Zuschlag Tragen: irgendeine Adresse ab dem 1. Stock ohne (großen) Lift
-  const noBigLift = l => l === 'Nein' || (l || '').startsWith('Ja, aber klein');
-  const carry = [[ev.floor, ev.lift], [ev.fromFloor, ev.fromLift], [ev.toFloor, ev.toLift]].some(([f, l]) => f && floorLevel(f) >= 1 && noBigLift(l));
+  const carry = needsCarry([[ev.floor, ev.lift], [ev.fromFloor, ev.fromLift], [ev.toFloor, ev.toLift]]);
   return {
     // Besichtigung: Leute und Dauer der Besichtigung sagen nichts über den Auftrag, daher neutraler Vorschlag
     workers: ev.type === 'besichtigung' ? 2 : staff(ev).length || 1, hours: ev.type === 'besichtigung' ? 4 : Math.round(hours * 100) / 100, rateSell: num(r.rateSell),
@@ -1176,6 +1181,7 @@ function calcHtml(c, saved, onlyPrice) {
     ${onlyPrice ? '' : `<section class="d-sec"><div class="d-title">Unsere Kosten</div>
       ${t.cost.map(kRow).join('') || '<div class="hint">Noch keine Kosten eingetragen.</div>'}
       <div class="k-sum big"><span>Kosten gesamt</span><span>${eur(t.costSum)}</span></div></section>`}
+    ${onlyPrice && saved ? `<button type="button" class="price-btn" id="btnShowPrice"><span>Gesamtpreis</span>${eur(t.gross)}<small>inkl. 20 % MwSt · zum Herzeigen antippen</small></button>` : ''}
     <div class="calc-actions">${onlyPrice ? '<button type="button" class="primary" id="btnWizard">🧮 Schritt für Schritt kalkulieren</button>' : ''}
       <button type="button" class="${onlyPrice ? '' : 'primary'}" id="btnCalcEdit">✏️ ${onlyPrice ? 'Alle Werte bearbeiten' : 'Kalkulation anpassen'}</button></div>
     <div class="d-foot">${saved ? `Kalkulation gespeichert von ${esc(saved.updatedBy || '')}, ${esc(new Date(saved.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}`
@@ -1278,8 +1284,13 @@ const WZ_STEPS = [
   { q: 'Wie viele Stunden dauert die Arbeit?', type: 'stepper', key: 'hours', min: 0.5, step: 0.5, chips: [2, 4, 6, 8, 10], unit: 'Stunden' },
   { q: 'Wird ein LKW gebraucht?', type: 'choice', key: 'truckCount', options: [['Kein LKW', 0], ['1 LKW', 1], ['2 LKW', 2], ['3 LKW', 3]] },
   { q: 'Wie viele Kilometer Fahrt?', hint: 'Hin und zurück, für die Fahrtkosten.', type: 'amount', key: 'km', unit: 'km', chips: [0, 10, 20, 30, 50, 100] },
+  { q: 'Wo wird entladen?', hint: 'Adresse der Entladestelle. Leer lassen, wenn es keine gibt (z. B. nur Räumung).', type: 'text', key: 'toAddress', placeholder: 'Straße Nr./Tür, PLZ Ort' },
+  { q: 'In welchem Stock wird entladen?', type: 'pickStr', key: 'toFloor', options: FLOORS, skip: c => !c.toAddress },
+  { q: 'Gibt es an der Entladeadresse einen Lift?', type: 'pickStr', key: 'toLift', options: LIFTS, skip: c => !c.toAddress },
   { q: 'Muss ein Halteverbot aufgestellt werden?', type: 'yesno', key: 'hvSell', rate: 'hvSell' },
-  { q: 'Muss ohne Lift getragen werden (ab dem 1. Stock)?', hint: 'Zuschlag pro Mitarbeiter und Stunde.', type: 'yesno', key: 'surchargeRate', rate: 'surchargeRate', info: ev => accessShort(ev.floor, ev.lift) },
+  { q: 'Muss ohne Lift getragen werden (ab dem 1. Stock)?', hint: 'Zuschlag pro Mitarbeiter und Stunde. Vorausgewählt aus Belade- und Entladeadresse.', type: 'yesno', key: 'surchargeRate', rate: 'surchargeRate',
+    info: (ev, c) => [ev.floor || ev.lift ? `Beladen: ${accessShort(ev.floor, ev.lift)}` : '', c.toAddress && (c.toFloor || c.toLift) ? `Entladen: ${accessShort(c.toFloor, c.toLift)}` : ''].filter(Boolean).join(' · '),
+    enter: (ev, c, rates) => { if (!wz.carryTouched) c.surchargeRate = needsCarry([[ev.floor, ev.lift], [c.toFloor, c.toLift]]) ? num(rates.surchargeRate) : 0; } },
   { q: 'Wird Material gebraucht (Kartons, Folie)?', hint: 'Betrag netto, 0 = kein Material.', type: 'amount', key: 'materialSell', unit: '€', chips: [0, 30, 60, 100, 150] },
   { q: 'Gibt es etwas zu entsorgen?', hint: 'Menge in Tonnen, 0 = nichts.', type: 'amount', key: 'disposalM3', unit: 't', chips: [0, 0.5, 1, 2, 3, 5] },
   { q: 'Sonst noch etwas zu verrechnen?', hint: 'z. B. Klavier, Montage. Betrag netto, 0 = nichts.', type: 'amount', key: 'extraSell', unit: '€', chips: [0, 50, 100, 200] },
@@ -1288,7 +1299,7 @@ const WZ_STEPS = [
 async function openWizard() {
   const ev = calcEvent; if (!ev) return;
   const rates = await getRates();
-  wz = { c: { ...calcDefaults(ev, rates), ...(calcSaved || {}) }, rates, i: 0, ev };
+  wz = { c: { ...calcDefaults(ev, rates), ...(calcSaved || {}) }, rates, i: 0, ev, carryTouched: !!calcSaved };
   $('#dlgDetail').close();
   renderWizard();
   $('#dlgWizard').showModal();
@@ -1300,11 +1311,15 @@ function renderWizard() {
   $('#wzBack').disabled = wz.i === 0;
   $('#wzNext').textContent = st.type === 'summary' ? '✓ Speichern' : 'Weiter ›';
   let body = `<h3 class="wz-q">${esc(st.q)}</h3>${st.hint ? `<p class="hint">${esc(st.hint)}</p>` : ''}`;
-  const info = st.info?.(wz.ev); if (info) body += `<p class="wz-info">Laut Termin: ${esc(info)}</p>`;
+  const info = st.info?.(wz.ev, c); if (info) body += `<p class="wz-info">${esc(info)}</p>`;
   if (st.type === 'stepper') {
     body += `<div class="wz-stepper"><button type="button" data-d="-1">−</button><output>${fmtN(c[st.key])}</output><button type="button" data-d="1">+</button></div>
       <div class="wz-unit">${esc(st.unit)}</div>
       <div class="wz-chips">${st.chips.map(v => `<button type="button" class="${c[st.key] === v ? 'on' : ''}" data-set="${v}">${fmtN(v)}</button>`).join('')}</div>`;
+  } else if (st.type === 'text') {
+    body += `<input type="text" id="wzText" class="wz-text" value="${esc(c[st.key] || '')}" placeholder="${esc(st.placeholder || '')}" autocomplete="off">`;
+  } else if (st.type === 'pickStr') {
+    body += `<div class="wz-options ${st.options.length > 4 ? 'many' : ''}">${st.options.map(v => `<button type="button" class="${c[st.key] === v ? 'on' : ''}" data-str="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
   } else if (st.type === 'choice') {
     body += `<div class="wz-options">${st.options.map(([l, v]) => `<button type="button" class="${c[st.key] === v ? 'on' : ''}" data-pick="${v}">${esc(l)}</button>`).join('')}</div>`;
   } else if (st.type === 'yesno') {
@@ -1325,7 +1340,7 @@ function renderWizard() {
   }
   $('#wzBody').innerHTML = body;
   updateWizardRunning();
-  $('#wzInput')?.focus();
+  ($('#wzInput') || $('#wzText'))?.focus();
 }
 function updateWizardRunning() {
   const t = calcTotals(wz.c);
@@ -1334,6 +1349,7 @@ function updateWizardRunning() {
 function wizardApplyInput() {
   const st = WZ_STEPS[wz.i];
   if (st.type === 'amount') wz.c[st.key] = Math.max(0, num($('#wzInput').value));
+  if (st.type === 'text') wz.c[st.key] = $('#wzText').value.trim();
   if (st.type === 'summary') wz.c.agreedNet = Math.max(0, num($('#wzAgreed').value));
 }
 $('#wzBody').addEventListener('click', e => {
@@ -1341,20 +1357,41 @@ $('#wzBody').addEventListener('click', e => {
   if (b.dataset.d) { wz.c[st.key] = Math.max(st.min, Math.round((num(wz.c[st.key]) + Number(b.dataset.d) * st.step) * 100) / 100); return renderWizard(); }
   if (b.dataset.set !== undefined) { wz.c[st.key] = Number(b.dataset.set); renderWizard(); if (st.type !== 'stepper') wizardNext(); return; }
   if (b.dataset.pick !== undefined) { wz.c[st.key] = Number(b.dataset.pick); renderWizard(); return wizardNext(); }
-  if (b.dataset.yes !== undefined) { wz.c[st.key] = b.dataset.yes === '1' ? num(wz.rates[st.rate]) : 0; renderWizard(); return wizardNext(); }
+  if (b.dataset.str !== undefined) { wz.c[st.key] = b.dataset.str; renderWizard(); return wizardNext(); }
+  if (b.dataset.yes !== undefined) { if (st.key === 'surchargeRate') wz.carryTouched = true; wz.c[st.key] = b.dataset.yes === '1' ? num(wz.rates[st.rate]) : 0; renderWizard(); return wizardNext(); }
 });
 $('#wzBody').addEventListener('input', () => { wizardApplyInput(); updateWizardRunning(); });
 $('#wzBody').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); wizardNext(); } });
 async function wizardNext() {
   wizardApplyInput();
   if (WZ_STEPS[wz.i].type === 'summary') {
-    try { await putCalc(wz.ev.id, wz.c); $('#dlgWizard').close(); openDetail(wz.ev.id); }
+    try { await putCalc(wz.ev.id, wz.c); calcSaved = wz.c; $('#dlgWizard').close(); showCustomerPrice(wz.ev, wz.c); }
     catch (err) { alert('Speichern hat nicht geklappt: ' + err.message); }
     return;
   }
-  wz.i++; renderWizard();
+  gotoStep(1);
 }
+function gotoStep(dir) {
+  let i = wz.i + dir;
+  while (WZ_STEPS[i]?.skip?.(wz.c)) i += dir;
+  if (i < 0 || i >= WZ_STEPS.length) return;
+  wz.i = i;
+  WZ_STEPS[i].enter?.(wz.ev, wz.c, wz.rates);
+  renderWizard();
+}
+// Große grüne Preisanzeige zum Herzeigen beim Kunden
+function showCustomerPrice(ev, c) {
+  const t = calcTotals(c);
+  $('#cpName').textContent = eventTitle(ev);
+  $('#cpPrice').textContent = eur(t.gross);
+  $('#dlgCustomerPrice').dataset.id = ev.id;
+  $('#dlgCustomerPrice').showModal();
+}
+$('#dlgCustomerPrice').onclick = () => { $('#dlgCustomerPrice').close(); openDetail($('#dlgCustomerPrice').dataset.id); };
 $('#wzNext').onclick = wizardNext;
-$('#wzBack').onclick = () => { wizardApplyInput(); if (wz.i > 0) { wz.i--; renderWizard(); } };
+$('#wzBack').onclick = () => { wizardApplyInput(); gotoStep(-1); };
 $('#wzClose').onclick = () => { $('#dlgWizard').close(); openDetail(wz.ev.id); };
-$('#detailBody').addEventListener('click', e => { if (e.target.closest('#btnWizard')) openWizard(); });
+$('#detailBody').addEventListener('click', e => {
+  if (e.target.closest('#btnWizard')) openWizard();
+  if (e.target.closest('#btnShowPrice')) { $('#dlgDetail').close(); showCustomerPrice(calcEvent, { ...calcDefaults(calcEvent, calcRates || {}), ...(calcSaved || {}) }); }
+});
