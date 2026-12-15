@@ -366,7 +366,7 @@ async function handle(req, res) {
   return send(res, 404, { error: 'nicht gefunden' });
 }
 const COMPANY_KEYS = ['name', 'street', 'city', 'phone', 'email', 'web', 'uid', 'fn', 'bank', 'iban', 'bic', 'intro', 'closing', 'validDays'];
-const OFFER_KEYS = ['date', 'subject', 'salutation', 'customer', 'addressLines', 'intro', 'closing', 'jobDate'];
+const OFFER_KEYS = ['date', 'subject', 'salutation', 'customer', 'addressLines', 'intro', 'closing', 'jobDate', 'jobMode', 'jobFrom', 'jobTo', 'jobDates', 'jobTime'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && k in o).map(k => [k, o[k]]));
 // Nur bekannte Felder, nur Text, begrenzte Länge
 function cleanTexts(b, keys) {

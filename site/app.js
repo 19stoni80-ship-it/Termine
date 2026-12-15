@@ -1414,6 +1414,41 @@ let company = null, offerEv = null, offerCalc = null, offerSaved = null;
 const getCompany = async () => company || (company = (await api('GET', '/api/company')).company || {});
 const plainAccess = (floor, lift) => [floor, lift === 'Ja' ? 'mit Lift' : lift === 'Nein' ? 'ohne Lift' : lift ? 'nur kleiner Lift' : ''].filter(Boolean).join(', ');
 const hrs = v => String(Math.round(v * 100) / 100).replace('.', ',');
+// Geplanter Termin: nach Vereinbarung, ein Tag, von–bis oder mehrere zur Auswahl
+const jobDateRow = v => `<div class="job-choice"><input type="date" class="job-date" value="${esc(v || '')}"><button type="button" class="sub-del" aria-label="Entfernen">×</button></div>`;
+function readJob() {
+  const f = $('#formOffer');
+  const dates = [...document.querySelectorAll('#jobChoices .job-date')].map(x => x.value).filter(Boolean).sort().filter((v, i, a) => v !== a[i - 1]);
+  const j = { jobMode: f.jobMode.value, jobFrom: f.jobFrom.value, jobTo: f.jobTo.value, jobDates: dates.join(','), jobTime: f.jobTime.value };
+  j.jobDate = jobPlaces(j).map(x => x[1]).join(' / ').slice(0, 2000); // lesbarer Text, z. B. für später
+  return j;
+}
+function updateJobUi() {
+  const m = $('#formOffer').jobMode.value;
+  $('#jobRange').hidden = !(m === 'one' || m === 'range');
+  $('#jobToWrap').hidden = m !== 'range';
+  $('#jobRange').querySelector('label').firstChild.textContent = m === 'range' ? 'Von' : 'Datum';
+  $('#jobChoiceWrap').hidden = m !== 'choice';
+  $('#jobTimeWrap').hidden = !m;
+}
+const dShort = s => parseDate(s).toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+// Zeilen für das PDF: [Bezeichnung, Text, Zusatz]
+function jobPlaces(o) {
+  const time = o.jobTime ? `, Beginn ${o.jobTime} Uhr` : '';
+  if (o.jobMode === 'one' && o.jobFrom) return [['Geplanter Termin', fmtLong(parseDate(o.jobFrom)) + time, '']];
+  if (o.jobMode === 'range' && o.jobFrom) {
+    if (!o.jobTo || o.jobTo <= o.jobFrom) return [['Geplanter Termin', fmtLong(parseDate(o.jobFrom)) + time, '']];
+    const days = Math.round((parseDate(o.jobTo) - parseDate(o.jobFrom)) / 864e5) + 1;
+    return [['Geplanter Zeitraum', `${dShort(o.jobFrom)} bis ${dShort(o.jobTo)} (${days} Tage)${time}`, '']];
+  }
+  if (o.jobMode === 'choice' && o.jobDates) {
+    const ds = o.jobDates.split(',').filter(Boolean);
+    if (ds.length === 1) return [['Geplanter Termin', fmtLong(parseDate(ds[0])) + time, '']];
+    return ds.map((d, i) => [i ? '' : 'Terminvorschläge', `${i + 1}. ${fmtLong(parseDate(d))}${time}`, ''])
+      .concat([['', 'Bitte teilen Sie uns mit, welcher Termin Ihnen am besten passt.', '']]);
+  }
+  return [['Geplanter Termin', 'nach Vereinbarung', '']];
+}
 // Leistungen aus der Kalkulation, in Worten für den Kunden
 function offerItemsFromCalc(ev, c, pauschal = c.agreedNet > 0) {
   const t = calcTotals(c), price = label => t.sell.find(x => x[0] === label)?.[2] || 0;
@@ -1438,7 +1473,7 @@ function offerDefaults(ev, c, co) {
   const from = ev.fromAddress || ev.address || '';
   return {
     subject: `Angebot ${typeName}`, customer: ev.customer || '', addressLines: from, salutation: 'Sehr geehrte Damen und Herren,',
-    jobDate: ev.type === 'besichtigung' ? 'nach Vereinbarung' : fmtLong(parseDate(ev.date)),
+    jobMode: ev.type === 'besichtigung' ? '' : 'one', jobFrom: ev.type === 'besichtigung' ? '' : ev.date, jobTo: '', jobDates: '', jobTime: ev.type === 'besichtigung' ? '' : (ev.start || ''),
     intro: co.intro || OFFER_INTRO, closing: co.closing || OFFER_CLOSING,
     items: offerItemsFromCalc(ev, c), showItems: 0, pauschal: c.agreedNet > 0 ? 1 : 0, net: Math.round(t.net * 100) / 100, validDays: num(co.validDays) || 14,
   };
@@ -1448,7 +1483,7 @@ const offerItemRow = (x = {}) => `<div class="sub-row offer-row"><input type="te
   <button type="button" class="sub-del" aria-label="Entfernen">×</button></div>`;
 function readOffer() {
   const f = $('#formOffer');
-  const o = { subject: f.subject.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), jobDate: f.jobDate.value.trim(), salutation: f.salutation.value.trim(),
+  const o = { subject: f.subject.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), ...readJob(), salutation: f.salutation.value.trim(),
     intro: f.intro.value.trim(), closing: f.closing.value.trim(), pauschal: f.pauschal.checked ? 1 : 0, showItems: f.showItems.checked && !f.pauschal.checked ? 1 : 0, validDays: Math.max(1, Math.round(num(f.validDays.value)) || 14),
     items: [...document.querySelectorAll('#offerItems .offer-row')].map(r => ({ text: r.querySelector('.oi-text').value.trim(), price: num(r.querySelector('.oi-price').value) })).filter(x => x.text) };
   o.calcNet = Math.round(calcTotals(offerCalc).net * 100) / 100;
@@ -1471,7 +1506,9 @@ async function openOffer() {
     offerEv = ev; offerCalc = { ...calcDefaults(ev, r), ...(calcSaved || {}) }; offerSaved = saved;
     const o = saved || offerDefaults(ev, offerCalc, co);
     const f = $('#formOffer');
-    for (const k of ['subject', 'customer', 'addressLines', 'jobDate', 'salutation', 'intro', 'closing']) f[k].value = o[k] || '';
+    for (const k of ['subject', 'customer', 'addressLines', 'salutation', 'intro', 'closing', 'jobMode', 'jobFrom', 'jobTo', 'jobTime']) f[k].value = o[k] || '';
+    $('#jobChoices').innerHTML = (o.jobDates ? o.jobDates.split(',') : ['', '']).map(jobDateRow).join('');
+    updateJobUi();
     f.showItems.checked = !!o.showItems; f.pauschal.checked = !!o.pauschal; f.validDays.value = o.validDays || 14;
     f.net.value = o.net ? String(o.net).replace('.', ',') : '';
     $('#offerItems').innerHTML = (o.items || []).map(offerItemRow).join('');
@@ -1554,10 +1591,10 @@ async function buildOfferPdf(o, coRaw, ev, c) {
   y += 8;
   // Einsatzorte
   const places = [['Beladeadresse', ev.fromAddress || ev.address, plainAccess(ev.fromFloor || ev.floor, ev.fromLift || ev.lift)],
-    ['Entladeadresse', ev.toAddress || c.toAddress, plainAccess(ev.toFloor || c.toFloor, ev.toLift || c.toLift)], ['Geplanter Termin', o.jobDate, '']].filter(x => x[1]);
+    ['Entladeadresse', ev.toAddress || c.toAddress, plainAccess(ev.toFloor || c.toFloor, ev.toLift || c.toLift)], ...jobPlaces(o)].filter(x => x[1]);
   for (const [k, v, sub] of places) {
-    need(16); d.text(L, y, k, { size: 9, color: grey });
     const lines = d.wrap(v + (sub ? ` (${sub})` : ''), R - L - 110);
+    need(lines.length * 13 + 3); d.text(L, y, k, { size: 9, color: grey });
     lines.forEach((s, i) => d.text(L + 110, y + i * 13, s, { size: 10 })); y += lines.length * 13 + 3;
   }
   y += 12;
@@ -1595,6 +1632,10 @@ async function buildOfferPdf(o, coRaw, ev, c) {
 async function offerPdfFile() {
   const o = readOffer();
   if (!(o.net > 0)) throw new Error('Der Preis ist 0 €. Bitte einen Preis oder Einzelpreise eintragen.');
+  if ((o.jobMode === 'one' || o.jobMode === 'range') && !o.jobFrom) throw new Error('Bitte beim geplanten Termin ein Datum eintragen.');
+  if (o.jobMode === 'range' && !o.jobTo) throw new Error('Bitte beim geplanten Termin auch „Bis“ eintragen.');
+  if (o.jobMode === 'range' && o.jobTo < o.jobFrom) throw new Error('„Bis“ liegt vor „Von“. Bitte die Daten prüfen.');
+  if (o.jobMode === 'choice' && !o.jobDates) throw new Error('Bitte mindestens einen Termin zur Auswahl eintragen.');
   // Erst speichern, damit das Angebot seine fortlaufende Nummer bekommt
   offerSaved = (await api('PUT', `/api/events/${encodeURIComponent(offerEv.id)}/offer`, o)).offer;
   $('#offerTitle').textContent = `Angebot ${offerSaved.no}`;
@@ -1625,6 +1666,13 @@ $('#btnOfferCancel').onclick = () => { $('#dlgOffer').close(); if (offerEv) open
 $('#btnAddItem').onclick = () => { $('#offerItems').insertAdjacentHTML('beforeend', offerItemRow()); $('#offerItems .offer-row:last-child .oi-text').focus(); };
 $('#offerItems').addEventListener('click', e => { if (e.target.closest('.sub-del')) { e.target.closest('.offer-row').remove(); updateOfferLive(); } });
 $('#formOffer').addEventListener('input', updateOfferLive);
+$('#formOffer').jobMode.addEventListener('change', () => {
+  const f = $('#formOffer');
+  if ((f.jobMode.value === 'one' || f.jobMode.value === 'range') && !f.jobFrom.value) f.jobFrom.value = offerEv?.type !== 'besichtigung' ? offerEv.date : '';
+  updateJobUi();
+});
+$('#btnAddJobDate').onclick = () => $('#jobChoices').insertAdjacentHTML('beforeend', jobDateRow(''));
+$('#jobChoices').addEventListener('click', e => { if (e.target.closest('.sub-del')) e.target.closest('.job-choice').remove(); });
 // Pauschale abgewählt: Posten bekommen wieder ihre Einzelpreise aus der Kalkulation (Summe = vereinbarter Betrag)
 $('#formOffer').pauschal.addEventListener('change', e => {
   if (e.target.checked) return;

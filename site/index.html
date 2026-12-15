@@ -241,7 +241,17 @@
     <label>Betreff<input type="text" name="subject" maxlength="200"></label>
     <label>Kunde<input type="text" name="customer" maxlength="200"></label>
     <label>Anschrift des Kunden<textarea name="addressLines" rows="2" maxlength="400"></textarea></label>
-    <label>Geplanter Termin<input type="text" name="jobDate" maxlength="200" placeholder="z. B. nach Vereinbarung"></label>
+    <fieldset class="job-box"><legend>Geplanter Termin</legend>
+      <select name="jobMode">
+        <option value="">nach Vereinbarung</option>
+        <option value="one">ein Tag</option>
+        <option value="range">mehrere Tage (von – bis)</option>
+        <option value="choice">Termine zur Auswahl</option>
+      </select>
+      <div class="job-row" id="jobRange"><label>Von<input type="date" name="jobFrom"></label><label id="jobToWrap">Bis<input type="date" name="jobTo"></label></div>
+      <div id="jobChoiceWrap"><div id="jobChoices"></div><button type="button" id="btnAddJobDate">+ Termin</button></div>
+      <label id="jobTimeWrap">Beginn (optional)<input type="time" name="jobTime"></label>
+    </fieldset>
     <label>Anrede<input type="text" name="salutation" maxlength="200" placeholder="Sehr geehrte Frau …,"></label>
     <label>Einleitung<textarea name="intro" rows="3" maxlength="2000"></textarea></label>
     <div class="d-label">Leistungen</div>
