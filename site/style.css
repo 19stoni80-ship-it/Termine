@@ -408,3 +408,5 @@ details.calc[open] > summary { border-bottom: 1px solid var(--line); margin-bott
 .offer-items.no-prices .offer-row .oi-text { grid-column: 1; }
 #offerLive { display: block; }
 #offerLive .k-sum { display: flex; justify-content: space-between; }
+label[hidden], .d-warn[hidden] { display: none !important; }
+#formOffer label.check { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; } #formOffer label.check input { width: auto; flex: none; margin: 0; }

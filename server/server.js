@@ -318,7 +318,7 @@ async function handle(req, res) {
     if (m === 'PUT') {
       const old = db.offers[eventId];
       const b = await readJson(req);
-      const o = { ...cleanTexts(b, OFFER_KEYS), ...cleanCalc(pick(b, ['net', 'calcNet', 'validDays', 'showItems'])) };
+      const o = { ...cleanTexts(b, OFFER_KEYS), ...cleanCalc(pick(b, ['net', 'calcNet', 'validDays', 'showItems', 'pauschal'])) };
       o.items = Array.isArray(b.items) ? b.items.slice(0, 40).map(x => ({ text: String(x?.text || '').slice(0, 300), price: Number.isFinite(Number(x?.price)) ? Math.round(Number(x.price) * 100) / 100 : 0 })) : [];
       if (old?.no) o.no = old.no;
       else { // fortlaufende Nummer pro Jahr, z. B. 2026-0007

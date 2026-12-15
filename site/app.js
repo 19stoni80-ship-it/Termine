@@ -1182,7 +1182,7 @@ function calcHtml(c, saved, onlyPrice) {
     ${onlyPrice ? '' : `<section class="d-sec"><div class="d-title">Unsere Kosten</div>
       ${t.cost.map(kRow).join('') || '<div class="hint">Noch keine Kosten eingetragen.</div>'}
       <div class="k-sum big"><span>Kosten gesamt</span><span>${eur(t.costSum)}</span></div></section>`}
-    ${onlyPrice && saved ? `<button type="button" class="price-btn" id="btnShowPrice"><span>Gesamtpreis</span>${eur(t.gross)}<small>inkl. 20 % MwSt · zum Herzeigen antippen</small></button>` : ''}
+    ${onlyPrice && saved ? `<button type="button" class="price-btn" id="btnShowPrice"><span>${c.agreedNet > 0 ? 'Pauschalpreis' : 'Gesamtpreis'}</span>${eur(t.gross)}<small>inkl. 20 % MwSt · zum Herzeigen antippen</small></button>` : ''}
     <div class="calc-actions">${onlyPrice ? '<button type="button" class="primary" id="btnWizard">🧮 Schritt für Schritt kalkulieren</button>' : ''}
       ${saved ? '<button type="button" class="offer-btn" id="btnOffer">📄 Angebot erstellen</button>' : ''}
       <button type="button" class="${onlyPrice ? '' : 'primary'}" id="btnCalcEdit">✏️ ${onlyPrice ? 'Alle Werte bearbeiten' : 'Kalkulation anpassen'}</button></div>
@@ -1394,6 +1394,7 @@ function showCustomerPrice(ev, c) {
   const t = calcTotals(c);
   $('#cpName').textContent = eventTitle(ev);
   $('#cpPrice').textContent = eur(t.gross);
+  $('#cpLabel').textContent = c.agreedNet > 0 ? 'Pauschalpreis' : 'Gesamtpreis';
   $('#dlgCustomerPrice').dataset.id = ev.id;
   $('#dlgCustomerPrice').showModal();
 }
@@ -1425,6 +1426,8 @@ function offerItemsFromCalc(ev, c) {
   if (c.materialSell) items.push({ text: 'Verpackungsmaterial (Kartons, Folie usw.)', price: price('Material') });
   if (c.disposalM3) items.push({ text: `Entsorgung inkl. Deponiegebühren, ca. ${hrs(c.disposalM3)} t`, price: price('Entsorgung') });
   if (c.extraSell) items.push({ text: 'Sonstige Leistungen', price: price('Sonstiges') });
+  // Vereinbarter Betrag: nur Pauschale, die Leistungen ohne Einzelpreise
+  if (c.agreedNet > 0) return items.filter(x => !x.text.startsWith('Zuschlag')).map(x => ({ ...x, price: 0 }));
   const diff = Math.round((t.net - t.netCalc) * 100) / 100;
   if (diff) items.push({ text: diff < 0 ? 'Nachlass' : 'Pauschale Anpassung', price: diff });
   return items;
@@ -1437,7 +1440,7 @@ function offerDefaults(ev, c, co) {
     subject: `Angebot ${typeName}`, customer: ev.customer || '', addressLines: from, salutation: 'Sehr geehrte Damen und Herren,',
     jobDate: ev.type === 'besichtigung' ? 'nach Vereinbarung' : fmtLong(parseDate(ev.date)),
     intro: co.intro || OFFER_INTRO, closing: co.closing || OFFER_CLOSING,
-    items: offerItemsFromCalc(ev, c), showItems: 0, net: Math.round(t.net * 100) / 100, validDays: num(co.validDays) || 14,
+    items: offerItemsFromCalc(ev, c), showItems: 0, pauschal: c.agreedNet > 0 ? 1 : 0, net: Math.round(t.net * 100) / 100, validDays: num(co.validDays) || 14,
   };
 }
 const offerItemRow = (x = {}) => `<div class="sub-row offer-row"><input type="text" class="oi-text" placeholder="Leistung" value="${esc(x.text || '')}">
@@ -1446,7 +1449,7 @@ const offerItemRow = (x = {}) => `<div class="sub-row offer-row"><input type="te
 function readOffer() {
   const f = $('#formOffer');
   const o = { subject: f.subject.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), jobDate: f.jobDate.value.trim(), salutation: f.salutation.value.trim(),
-    intro: f.intro.value.trim(), closing: f.closing.value.trim(), showItems: f.showItems.checked ? 1 : 0, validDays: Math.max(1, Math.round(num(f.validDays.value)) || 14),
+    intro: f.intro.value.trim(), closing: f.closing.value.trim(), pauschal: f.pauschal.checked ? 1 : 0, showItems: f.showItems.checked && !f.pauschal.checked ? 1 : 0, validDays: Math.max(1, Math.round(num(f.validDays.value)) || 14),
     items: [...document.querySelectorAll('#offerItems .offer-row')].map(r => ({ text: r.querySelector('.oi-text').value.trim(), price: num(r.querySelector('.oi-price').value) })).filter(x => x.text) };
   o.calcNet = Math.round(calcTotals(offerCalc).net * 100) / 100;
   o.net = o.showItems ? Math.round(o.items.reduce((a, x) => a + x.price, 0) * 100) / 100 : num(f.net.value);
@@ -1454,10 +1457,12 @@ function readOffer() {
 }
 function updateOfferLive() {
   const o = readOffer(), show = !!o.showItems;
+  $('#showItemsWrap').hidden = !!o.pauschal;
+  $('#offerNetLabel').textContent = o.pauschal ? 'Pauschalpreis netto' : 'Gesamtpreis netto';
   $('#offerItems').classList.toggle('no-prices', !show);
   $('#offerNetWrap').hidden = show;
   $('#offerLive').innerHTML = `<div class="k-sum"><span>Netto</span><span>${eur(o.net)}</span></div><div class="k-sum k-mut"><span>+ 20 % MwSt</span><span>${eur(o.net * VAT)}</span></div>
-    <div class="k-sum big"><span>Gesamtpreis</span><span>${eur(o.net * (1 + VAT))}</span></div>`;
+    <div class="k-sum big"><span>${o.pauschal ? 'Pauschalpreis' : 'Gesamtpreis'}</span><span>${eur(o.net * (1 + VAT))}</span></div>`;
 }
 async function openOffer() {
   const ev = calcEvent; if (!ev) return;
@@ -1467,7 +1472,7 @@ async function openOffer() {
     const o = saved || offerDefaults(ev, offerCalc, co);
     const f = $('#formOffer');
     for (const k of ['subject', 'customer', 'addressLines', 'jobDate', 'salutation', 'intro', 'closing']) f[k].value = o[k] || '';
-    f.showItems.checked = !!o.showItems; f.validDays.value = o.validDays || 14;
+    f.showItems.checked = !!o.showItems; f.pauschal.checked = !!o.pauschal; f.validDays.value = o.validDays || 14;
     f.net.value = o.net ? String(o.net).replace('.', ',') : '';
     $('#offerItems').innerHTML = (o.items || []).map(offerItemRow).join('');
     $('#offerTitle').textContent = saved ? `Angebot ${saved.no}` : 'Angebot erstellen';
@@ -1476,8 +1481,11 @@ async function openOffer() {
     $('#offerNoCompany').hidden = !!(co.name && co.street);
     // Kalkulation seit dem Speichern geändert? Dann Hinweis und Knopf zum Übernehmen
     const calcNet = calcTotals(offerCalc).net, was = saved ? num(saved.calcNet ?? saved.net) : calcNet;
-    $('#offerStale').hidden = Math.abs(calcNet - was) < 0.01;
-    $('#offerStaleText').textContent = `Die Kalkulation hat sich geändert: jetzt ${eur(calcNet)} netto, im Angebot ${eur(was)}. `;
+    const pauschalChanged = !!saved && !!saved.pauschal !== offerCalc.agreedNet > 0;
+    $('#offerStale').hidden = Math.abs(calcNet - was) < 0.01 && !pauschalChanged;
+    $('#offerStaleText').textContent = pauschalChanged && Math.abs(calcNet - was) < 0.01
+      ? (offerCalc.agreedNet > 0 ? 'In der Kalkulation ist jetzt ein vereinbarter Pauschalpreis eingetragen. ' : 'In der Kalkulation ist kein Pauschalpreis mehr eingetragen. ')
+      : `Die Kalkulation hat sich geändert: jetzt ${eur(calcNet)} netto, im Angebot ${eur(was)}. `;
     $('#offerError').hidden = true;
     $('#btnOfferShare').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'a.pdf', { type: 'application/pdf' })] }));
     updateOfferLive();
@@ -1539,7 +1547,7 @@ async function buildOfferPdf(o, co, ev, c) {
   // Leistungen
   need(40);
   d.rect(L, y - 12, R - L, 20, '#eef2f5');
-  d.text(L + 8, y + 2, 'Leistungen', { font: 'F2', size: 10 });
+  d.text(L + 8, y + 2, o.pauschal ? 'Im Pauschalpreis enthalten' : 'Leistungen', { font: 'F2', size: 10 });
   if (o.showItems) d.text(R - 8, y + 2, 'Betrag netto', { font: 'F2', size: 10, align: 'right' });
   y += 24;
   for (const it of o.items || []) {
@@ -1553,10 +1561,10 @@ async function buildOfferPdf(o, co, ev, c) {
   y += 6; need(90);
   d.line(L, y, R, y); y += 16;
   const sumRow = (k, v, bold) => { d.text(R - 170, y, k, { size: 10, font: bold ? 'F2' : 'F1', color: bold ? dark : grey }); d.text(R - 8, y, v, { size: 10, font: bold ? 'F2' : 'F1', align: 'right' }); y += 15; };
-  sumRow('Summe netto', eurPdf(o.net)); sumRow('+ 20 % MwSt', eurPdf(o.net * VAT));
+  sumRow(o.pauschal ? 'Pauschalpreis netto' : 'Summe netto', eurPdf(o.net)); sumRow('+ 20 % MwSt', eurPdf(o.net * VAT));
   y += 4;
-  d.rect(R - 230, y - 4, 230, 34, green);
-  d.text(R - 220, y + 17, 'Gesamtpreis inkl. MwSt', { font: 'F2', size: 11, color: '#ffffff' });
+  d.rect(R - 250, y - 4, 250, 34, green);
+  d.text(R - 240, y + 17, o.pauschal ? 'Pauschalpreis inkl. MwSt' : 'Gesamtpreis inkl. MwSt', { font: 'F2', size: 11, color: '#ffffff' });
   d.text(R - 10, y + 18, eurPdf(o.net * (1 + VAT)), { font: 'F2', size: 15, color: '#ffffff', align: 'right' });
   y += 56;
   for (const s of d.wrap(o.closing, R - L)) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
@@ -1580,6 +1588,7 @@ $('#btnOfferRefresh').onclick = () => {
   const d = offerDefaults(offerEv, offerCalc, company || {});
   $('#offerItems').innerHTML = d.items.map(offerItemRow).join('');
   $('#formOffer').net.value = String(d.net).replace('.', ',');
+  $('#formOffer').pauschal.checked = !!d.pauschal; if (d.pauschal) $('#formOffer').showItems.checked = false;
   $('#offerStale').hidden = true; updateOfferLive();
 };
 const offerFail = err => { $('#offerError').textContent = err.message; $('#offerError').hidden = false; };

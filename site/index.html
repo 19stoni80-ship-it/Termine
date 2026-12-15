@@ -227,7 +227,7 @@
 
 <!-- Gesamtpreis groß zum Herzeigen beim Kunden -->
 <dialog id="dlgCustomerPrice" class="customer-price">
-  <div class="cp-box"><div class="cp-label">Gesamtpreis</div><div id="cpPrice" class="cp-price"></div>
+  <div class="cp-box"><div class="cp-label" id="cpLabel">Gesamtpreis</div><div id="cpPrice" class="cp-price"></div>
     <div class="cp-sub">inkl. 20 % MwSt</div><div id="cpName" class="cp-name"></div></div>
   <div class="cp-hint">Antippen zum Schließen</div>
 </dialog>
@@ -247,10 +247,11 @@
     <div class="d-label">Leistungen</div>
     <div class="d-warn" id="offerStale" hidden><span id="offerStaleText"></span>
       <button type="button" id="btnOfferRefresh">Aus Kalkulation neu übernehmen</button></div>
-    <label class="check"><input type="checkbox" name="showItems"> Einzelpreise im Angebot zeigen</label>
+    <label class="check"><input type="checkbox" name="pauschal"> Pauschalpreis (Leistungen ohne Einzelpreise)</label>
+    <label class="check" id="showItemsWrap"><input type="checkbox" name="showItems"> Einzelpreise im Angebot zeigen</label>
     <div id="offerItems" class="offer-items"></div>
     <button type="button" id="btnAddItem">+ Leistung</button>
-    <label id="offerNetWrap">Gesamtpreis netto<span class="unit-wrap"><input type="text" inputmode="decimal" name="net"><span class="unit">€</span></span></label>
+    <label id="offerNetWrap"><span id="offerNetLabel">Gesamtpreis netto</span><span class="unit-wrap"><input type="text" inputmode="decimal" name="net"><span class="unit">€</span></span></label>
     <div class="calc-live" id="offerLive"></div>
     <label>Gültig (Tage)<input type="number" name="validDays" min="1" max="365" class="num"></label>
     <label>Schlusstext und Bedingungen<textarea name="closing" rows="4" maxlength="2000"></textarea></label>
