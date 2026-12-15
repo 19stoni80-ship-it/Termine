@@ -2006,7 +2006,7 @@ const invItemRow = (x = {}) => offerItemRow({ text: x.text, price: x.cents !== u
 function readInvoice() {
   const f = $('#formInvoice');
   return { subject: f.subject.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), customerUid: f.customerUid.value.trim(),
-    serviceDate: f.serviceDate.value.trim(), taxRate: Number(f.taxRate.value), payDays: Math.max(0, Math.round(num(f.payDays.value))), note: f.note.value.trim(),
+    serviceDate: f.serviceDate.value.trim(), taxRate: Number(f.taxRate.value), payDays: f.payDays.value.trim() === '' ? 14 : Math.max(0, Math.round(num(f.payDays.value))), note: f.note.value.trim(),
     offerNo: invCur?.offerNo || '',
     items: [...document.querySelectorAll('#invItems .offer-row')].map(r => ({ text: r.querySelector('.oi-text').value.trim(), price: num(r.querySelector('.oi-price').value) })).filter(x => x.text) };
 }
