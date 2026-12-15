@@ -1994,8 +1994,8 @@ async function invoiceDefaults(ev) {
     const its = offerItemsFromCalc(d, { ...calcDefaults(d, r), ...dc }, false);
     items.push(...(calcs.length > 1 ? its.map(x => ({ ...x, text: `${dAt(d.date)}: ${x.text}` })) : its));
   }
-  // Auf Rechnungen die tatsächlichen Stunden, ohne „ca.“
-  items = items.map(x => ({ ...x, text: String(x.text || '').replace(/ca\.\s*(\S+\s+Stunden?)/g, '$1') }));
+  // Auf Rechnungen die tatsächlichen Mengen: kein „ca.“ vor Stunden, Kilometern und Tonnen
+  items = items.map(x => ({ ...x, text: String(x.text || '').replace(/ca\.\s*(\d[\d.,]*\s+(?:Stunden?|km|t)\b)/g, '$1') }));
   return {
     subject: `Rechnung ${o?.subject ? o.subject.replace(/^Angebot\s*/i, '') : typeName}`.trim(),
     customer: o?.customer || ev.customer || '', addressLines: o?.addressLines || ev.fromAddress || ev.address || '', customerUid: '',
