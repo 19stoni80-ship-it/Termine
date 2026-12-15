@@ -296,6 +296,7 @@ function validate() {
 }
 form.addEventListener('submit', async e => {
   e.preventDefault();
+  if (videoUp) { $('#formError').textContent = 'Das Video wird noch hochgeladen. Bitte warten, bis der Balken fertig ist.'; $('#formError').hidden = false; return; }
   if (!validate()) return;
   const t = typeById(form.type.value);
   const data = {};
@@ -330,9 +331,12 @@ form.addEventListener('submit', async e => {
 });
 form.type.addEventListener('change', () => { updateExtraFields(); renderFormPhotos(); renderFormVideos(); });
 // Neuer Termin abgebrochen: dabei aufgenommene Fotos wieder entfernen
-$('#dlgEvent').addEventListener('close', () => { if (formIsNew) { deletePhotosOf(formEventId).catch(() => {}); deleteFilesOf(formEventId).catch(() => {}); deleteVideosOf(formEventId).catch(() => {}); formIsNew = false; } });
+// Schließen während eines Uploads: nachfragen, dann Upload abbrechen und Reste löschen
+const okToLeaveUpload = () => !videoUp || confirm('Das Video wird noch hochgeladen. Abbrechen und schließen?');
+$('#dlgEvent').addEventListener('cancel', e => { if (!okToLeaveUpload()) e.preventDefault(); });
+$('#dlgEvent').addEventListener('close', () => { abortVideoUpload(); if (formIsNew) { deletePhotosOf(formEventId).catch(() => {}); deleteFilesOf(formEventId).catch(() => {}); deleteVideosOf(formEventId).catch(() => {}); formIsNew = false; } });
 form.addEventListener('input', e => e.target.classList.remove('invalid'));
-$('#btnCancel').onclick = () => $('#dlgEvent').close();
+$('#btnCancel').onclick = () => { if (okToLeaveUpload()) $('#dlgEvent').close(); };
 // Termine am Server löschen (Fotos und PDFs löscht der Server mit)
 async function deleteEvents(ids) {
   for (const id of ids) {
@@ -453,33 +457,54 @@ const deleteVideo = id => api('DELETE', videoUrl(id));
 async function deleteVideosOf(eventId) { for (const v of await videosOf(eventId)) await deleteVideo(v.id); }
 const mb = n => (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: n < 10485760 ? 1 : 0 }) + ' MB';
 // Ein Stück mit XMLHttpRequest, damit der Fortschritt innerhalb des Stücks sichtbar ist
+// Läuft gerade ein Upload? { eventId, videoId, xhr, cancelled }
+let videoUp = null;
 function sendChunk(url, blob, onProgress) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
+    if (videoUp) videoUp.xhr = x;
+    // Hängt das Mobilnetz 60 Sekunden ohne Fortschritt, abbrechen und neu versuchen
+    let dog; const kick = () => { clearTimeout(dog); dog = setTimeout(() => x.abort(), 60000); };
     x.open('PUT', url); x.setRequestHeader('X-Termine', '1'); x.setRequestHeader('Content-Type', 'application/octet-stream');
-    x.upload.onprogress = e => onProgress(e.loaded);
-    x.onload = () => { let d = null; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? resolve(d) : reject(Object.assign(new Error(d?.error || `Fehler ${x.status}`), { status: x.status, data: d })); };
-    x.onerror = () => reject(new Error('Keine Verbindung zum Server'));
-    x.send(blob);
+    x.upload.onprogress = e => { kick(); onProgress(e.loaded); };
+    x.onload = () => { clearTimeout(dog); let d = null; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? resolve(d) : reject(Object.assign(new Error(d?.error || `Fehler ${x.status}`), { status: x.status, data: d })); };
+    x.onerror = () => { clearTimeout(dog); reject(new Error('Keine Verbindung zum Server')); };
+    x.onabort = () => { clearTimeout(dog); reject(new Error('Verbindung hängt')); };
+    kick(); x.send(blob);
   });
+}
+const UPLOAD_CANCELLED = 'abgebrochen';
+function abortVideoUpload() {
+  if (!videoUp) return;
+  videoUp.cancelled = true; videoUp.xhr?.abort();
+  if (videoUp.videoId) deleteVideo(videoUp.videoId).catch(() => {});
+  videoUp = null;
 }
 async function uploadVideo(eventId, file, onProgress) {
   if (file.size > VIDEO_MAX) throw new Error(`Das Video ist ${mb(file.size)} groß, erlaubt sind höchstens ${mb(VIDEO_MAX)} (etwa 3 Minuten).`);
   const type = file.type || (/\.mov$/i.test(file.name) ? 'video/quicktime' : 'video/mp4');
+  const up = videoUp;
   const { video, chunk } = await api('POST', `/api/events/${encodeURIComponent(eventId)}/videos`, { size: file.size, type });
+  if (up) up.videoId = video.id;
+  const stop = () => { if (up?.cancelled) { deleteVideo(video.id).catch(() => {}); throw new Error(UPLOAD_CANCELLED); } };
+  stop();
   let pos = 0, tries = 0;
   while (pos < file.size) {
+    stop();
     const part = file.slice(pos, pos + chunk);
     try {
       const d = await sendChunk(`${videoUrl(video.id)}/chunk?offset=${pos}`, part, n => onProgress(pos + n, file.size));
       pos = d.received; tries = 0;
     } catch (err) {
+      stop();
+      if (err.status === 409 && err.data?.received !== undefined) { pos = err.data.received; continue; }
       if (++tries > 5) { deleteVideo(video.id).catch(() => {}); throw err; }
       await new Promise(r => setTimeout(r, 1500 * tries)); // kurz warten, dann dort weitermachen, wo der Server steht
       try { pos = (await api('GET', `${videoUrl(video.id)}/status`)).received; } catch {}
     }
     onProgress(pos, file.size);
   }
+  stop();
   return (await api('POST', `${videoUrl(video.id)}/finish`)).video;
 }
 const videoTile = (v, del) => `<span class="thumb video-thumb" data-video="${v.id}"><video src="${videoUrl(v.id)}#t=0.5" preload="metadata" muted playsinline></video><b class="play">▶</b>
@@ -494,19 +519,25 @@ async function renderFormVideos() {
 }
 async function addVideos(files) {
   const box = $('#videoBox'), bar = $('#videoProgress');
+  const eventId = formEventId; // fest: auch wenn inzwischen ein anderer Termin offen ist
   box.classList.add('uploading');
   for (const [i, f] of files.entries()) {
+    videoUp = { eventId };
     bar.hidden = false;
     const label = files.length > 1 ? `Video ${i + 1} von ${files.length}: ` : '';
     try {
-      await uploadVideo(formEventId, f, (done, total) => {
+      await uploadVideo(eventId, f, (done, total) => {
         bar.querySelector('i').style.width = Math.round(done / total * 100) + '%';
         bar.querySelector('span').textContent = `${label}${mb(done)} von ${mb(total)} hochgeladen (${Math.round(done / total * 100)} %). Bitte die App offen lassen.`;
       });
-    } catch (err) { alert('Das Video konnte nicht gespeichert werden: ' + err.message); }
+    } catch (err) {
+      if (err.message === UPLOAD_CANCELLED) break;
+      alert('Das Video konnte nicht gespeichert werden: ' + err.message);
+    }
   }
+  videoUp = null;
   bar.hidden = true; box.classList.remove('uploading');
-  renderFormVideos();
+  if (formEventId === eventId && $('#dlgEvent').open) renderFormVideos();
 }
 $('#videoCamera').onchange = e => { addVideos([...e.target.files]); e.target.value = ''; };
 $('#videoGallery').onchange = e => { addVideos([...e.target.files]); e.target.value = ''; };

@@ -5,6 +5,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const stream = require('node:stream');
 
 const PORT = Number(process.env.PORT || 3000);
 const DATA = process.env.DATA_DIR || '/data';
@@ -325,6 +326,8 @@ async function handle(req, res) {
         const offset = Number(url.searchParams.get('offset'));
         if (offset !== v.received) return send(res, 409, { error: 'Falsche Stelle', received: v.received });
         const buf = await readBody(req, VIDEO_CHUNK + 1024);
+        // Während des Empfangs kann ein wiederholter Versuch schon angekommen sein: dann nicht doppelt anhängen
+        if (!db.videos[v.id] || v.done || offset !== v.received) return send(res, 409, { error: 'Falsche Stelle', received: v.received });
         if (v.received + buf.length > v.size) fail(400, 'Mehr Daten als angekündigt');
         fs.appendFileSync(part, buf);
         v.received += buf.length; v.touched = now(); save();
@@ -354,10 +357,10 @@ async function handle(req, res) {
         let end = range[1] && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
         if (start >= total || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${total}` }); return res.end(); }
         res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${total}`, 'Content-Length': end - start + 1 });
-        return fs.createReadStream(file, { start, end }).pipe(res);
+        return stream.pipeline(fs.createReadStream(file, { start, end }), res, () => {});
       }
       res.writeHead(200, { ...head, 'Content-Length': total });
-      return fs.createReadStream(file).pipe(res);
+      return stream.pipeline(fs.createReadStream(file), res, () => {});
     }
     if (!r[2] && m === 'DELETE') {
       if (!v.done && v.byId !== me.id && me.role !== 'admin') fail(403, 'Nicht erlaubt');
