@@ -441,44 +441,69 @@ async function openDetail(id) {
   const ev = events.find(x => x.id === id); if (!ev) return;
   detailId = id;
   const t = typeById(ev.type);
-  const rows = [
-    ['Terminart', `<span class="badge" style="--c:${t.color}">${esc(t.name)}</span>`],
-    ['Datum', esc(fmtLong(parseDate(ev.date)))],
-    ['Zeit', `${esc(ev.start)} – ${esc(ev.end)} Uhr`],
-    ['Mitarbeiter', esc(staff(ev).join(', '))],
-  ];
-  for (const [k] of t.fields) {
-    const v = ev[k]; if (!v) continue;
-    const f = FIELDS[k];
-    if (k.endsWith('lift') || k.endsWith('Lift')) {
-      const floorKey = k.replace(/lift$/i, m => m[0] === 'L' ? 'Floor' : 'floor');
-      const warn = accessShort(ev[floorKey], v).endsWith('⚠️') ? ' <span class="warn">⚠️ ohne Lift ab 2. Stock</span>' : '';
-      rows.push([f.label, esc(v) + warn]); continue;
-    }
-    if (k === 'phone') rows.push([f.label, `<a href="tel:${esc(v.replace(/[^\d+]/g, ''))}">${esc(v)}</a>`]);
-    else if (f.map) rows.push([f.label, `<a href="${mapUrl(v)}" target="_blank" rel="noopener">${esc(v)}</a>`]);
-    else rows.push([f.label, esc(v)]);
+  const sections = [];
+  const sec = (title, body, cls = '') => body && sections.push(`<section class="d-sec ${cls}">${title ? `<div class="d-title">${title}</div>` : ''}${body}</section>`);
+  const tile = (label, value, wide) => value ? `<div class="d-tile${wide ? ' wide' : ''}"><span>${esc(label)}</span><b>${value}</b></div>` : '';
+  const telHref = v => 'tel:' + esc(v.replace(/[^\d+]/g, ''));
+
+  // Kunde mit Telefon
+  if (ev.phone || (ev.customer && eventTitle(ev) !== ev.customer)) {
+    const nameShown = ev.customer && eventTitle(ev) === ev.customer; // steht schon oben als Überschrift
+    sec(nameShown ? 'Telefon' : 'Kunde', (ev.customer && !nameShown ? `<div class="d-big">${esc(ev.customer)}</div>` : '') +
+      (ev.phone ? `<a class="d-action" href="${telHref(ev.phone)}">📞 ${esc(ev.phone)}</a>` : ''));
   }
-  if (ev.fromAddress && ev.toAddress) rows.push(['Route', `<a href="${routeUrl(ev.fromAddress, ev.toAddress)}" target="_blank" rel="noopener">Strecke in Google Maps</a>`]);
-  if (ev.note) rows.push(['Notiz', esc(ev.note).replace(/\n/g, '<br>')]);
-  if (ev.updatedBy) rows.push(['Zuletzt geändert', `${esc(ev.updatedBy)}, ${esc(new Date(ev.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}`]);
-  // Verknüpfungen Besichtigung <-> Folgetermine
+  // Adresse(n) mit Zugang
+  const accessTiles = (pre) => {
+    const k = n => pre ? pre + n[0].toUpperCase() + n.slice(1) : n;
+    const floor = ev[k('floor')], lift = ev[k('lift')];
+    const warn = accessShort(floor, lift).endsWith('⚠️') ? '<div class="d-warn">⚠️ Ohne (großen) Lift ab dem 2. Stock</div>' : '';
+    const tiles = tile('Stockwerk', esc(floor || '')) + tile('Lift', esc(lift || '')) + tile('Trageweg LKW → Haustür', esc(ev[k('carry')] || '')) +
+      tile('Halteverbot nötig', esc(ev[k('noParking')] || '')) + tile('Bemerkung zum Zugang', esc(ev[k('access')] || ''), true);
+    return warn + (tiles ? `<div class="d-tiles">${tiles}</div>` : '');
+  };
+  const addrBlock = a => `<a class="d-action" href="${mapUrl(a)}" target="_blank" rel="noopener">📍 ${esc(a)}</a>`;
+  if (ev.fromAddress || ev.toAddress) {
+    if (ev.fromAddress) sec('Auszug (von)', addrBlock(ev.fromAddress) + accessTiles('from'));
+    if (ev.toAddress) sec('Einzug (nach)', addrBlock(ev.toAddress) + accessTiles('to'));
+    if (ev.fromAddress && ev.toAddress) sec('', `<a class="d-action route" href="${routeUrl(ev.fromAddress, ev.toAddress)}" target="_blank" rel="noopener">🚚 Strecke in Google Maps</a>`, 'tight');
+  } else if (ev.address) {
+    sec('Adresse', addrBlock(ev.address) + accessTiles(''));
+  }
+  // Dove Tour
+  if (ev.chain || ev.city || ev.branch) {
+    sec('Filiale', `<div class="d-tiles">${tile('Kette', esc(ev.chain || ''))}${tile('Stadt', esc(ev.city || ''))}</div>` + (ev.branch ? addrBlock(ev.branch) : ''));
+  }
+  // Mitarbeiter als Namensschilder
+  const team = staff(ev);
+  if (team.length) sec('Mitarbeiter', `<div class="d-chips">${team.map(n => `<span class="d-chip${n === settings.me ? ' me' : ''}">${esc(n)}</span>`).join('')}</div>`);
+  if (ev.note) sec('Notiz', `<div class="d-note">${esc(ev.note).replace(/\n/g, '<br>')}</div>`);
+
+  // Verknüpfungen
+  const links = [];
   const linkTo = x => `<a href="#" class="ev-link" data-id="${esc(x.id)}">${esc(typeById(x.type).name)} am ${esc(parseDate(x.date).toLocaleDateString('de-AT'))} (${esc(x.start)})</a>`;
   const visit = ev.fromVisit && events.find(x => x.id === ev.fromVisit);
-  if (visit) rows.push(['Aus Besichtigung', linkTo(visit)]);
+  if (visit) links.push(`<div><span class="d-label">Aus Besichtigung</span>${linkTo(visit)}</div>`);
   const followUps = events.filter(x => x.fromVisit === ev.id).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
-  if (followUps.length) rows.push(['Folgetermine', followUps.map(linkTo).join('<br>')]);
+  if (followUps.length) links.push(`<div><span class="d-label">Folgetermine</span>${followUps.map(linkTo).join('<br>')}</div>`);
   const days = seriesOf(ev);
   if (days.length > 1) {
-    const dayLink = x => x.id === ev.id ? `<b>${esc(fmtDay(x))}</b>` : `<a href="#" class="ev-link" data-id="${esc(x.id)}">${esc(fmtDay(x))}</a>`;
-    rows.push(['Mehrtägig', `Tag ${days.findIndex(x => x.id === ev.id) + 1} von ${days.length}:<br>${days.map(dayLink).join(', ')}`]);
+    const dayLink = x => x.id === ev.id ? `<span class="d-chip me">${esc(fmtDay(x))}</span>` : `<a href="#" class="ev-link d-chip" data-id="${esc(x.id)}">${esc(fmtDay(x))}</a>`;
+    links.push(`<div><span class="d-label">Mehrtägig: Tag ${days.findIndex(x => x.id === ev.id) + 1} von ${days.length}</span><div class="d-chips">${days.map(dayLink).join('')}</div></div>`);
   }
+  if (links.length) sec('Zusammenhang', links.join(''));
+
   const create = ev.type === 'besichtigung' ? `<div class="followup">
       <div class="followup-title">Aus dieser Besichtigung anlegen:</div>
       ${FOLLOW_UP_TYPES.map(id => { const t2 = typeById(id); return `<button type="button" class="followup-btn" data-new="${id}" style="--c:${t2.color}">+ ${esc(t2.name)}</button>`; }).join('')}
     </div>` : '';
-  $('#detailBody').innerHTML = `<div class="detail"><h3>${esc(eventTitle(ev))}</h3>
-    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${create}</div>`;
+  const changed = ev.updatedBy ? `<div class="d-foot">Zuletzt geändert von ${esc(ev.updatedBy)}, ${esc(new Date(ev.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}</div>` : '';
+  $('#detailBody').innerHTML = `<div class="detail" style="--c:${t.color}">
+    <header class="d-head">
+      <span class="badge" style="--c:${t.color}">${esc(t.name)}</span>
+      <h3>${esc(eventTitle(ev))}</h3>
+      <div class="d-when">📅 ${esc(fmtLong(parseDate(ev.date)))}<br>🕒 ${esc(ev.start)} – ${esc(ev.end)} Uhr</div>
+    </header>
+    ${sections.join('')}${create}${changed}</div>`;
   $('#dlgDetail').showModal();
   // PDF-Dateien des Termins und ggf. der Besichtigung
   const fileGroups = [[ev.id, 'PDF-Dateien']];
@@ -488,7 +513,7 @@ async function openDetail(id) {
     let list = [];
     try { list = await filesOf(id); } catch {}
     if (!list.length || detailId !== ev.id) continue;
-    const anchor = $('#detailBody .followup');
+    const anchor = $('#detailBody .followup') || $('#detailBody .d-foot');
     (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
       <ul class="file-list">${list.map(f => fileItem(f, false)).join('')}</ul></div>`);
   }
@@ -500,7 +525,7 @@ async function openDetail(id) {
     let list = [];
     try { list = await photosOf(id); } catch {}
     if (!list.length || detailId !== ev.id) continue;
-    const anchor = $('#detailBody .followup');
+    const anchor = $('#detailBody .followup') || $('#detailBody .d-foot');
     (anchor || $('#detailBody .detail')).insertAdjacentHTML(anchor ? 'beforebegin' : 'beforeend', `<div class="detail-photos"><div class="followup-title">${label} (${list.length})</div>
       <div class="thumbs">${list.map(ph => `<span class="thumb"><img src="${photoUrl(ph.id)}" alt="Foto" loading="lazy" data-photo="${ph.id}"></span>`).join('')}</div></div>`);
   }
