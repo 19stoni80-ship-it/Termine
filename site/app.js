@@ -456,7 +456,8 @@ async function openDetail(id) {
   const accessTiles = (pre) => {
     const k = n => pre ? pre + n[0].toUpperCase() + n.slice(1) : n;
     const floor = ev[k('floor')], lift = ev[k('lift')];
-    const warn = accessShort(floor, lift).endsWith('⚠️') ? '<div class="d-warn">⚠️ Ohne (großen) Lift ab dem 2. Stock</div>' : '';
+    const warn = accessShort(floor, lift).endsWith('⚠️')
+      ? `<div class="d-warn">⚠️ ${esc(floor)} ${lift === 'Nein' ? 'ohne Lift' : 'nur mit kleinem Lift'}: alles über die Stiege tragen</div>` : '';
     const tiles = tile('Stockwerk', esc(floor || '')) + tile('Lift', esc(lift || '')) + tile('Trageweg LKW → Haustür', esc(ev[k('carry')] || '')) +
       tile('Halteverbot nötig', esc(ev[k('noParking')] || '')) + tile('Bemerkung zum Zugang', esc(ev[k('access')] || ''), true);
     return warn + (tiles ? `<div class="d-tiles">${tiles}</div>` : '');
