@@ -393,6 +393,9 @@ async function handle(req, res) {
     const eventId = r[1];
     if (m === 'GET') return send(res, 200, { offer: db.offers[eventId] || null });
     if (m === 'PUT') {
+      // Ein Angebot der Besichtigung bzw. des ersten Tags wird nur dort geändert
+      const ev = db.events[eventId];
+      if (ev && [ev.fromVisit, ev.series !== eventId ? ev.series : null].some(pid => pid && db.offers[pid])) fail(409, 'Das Angebot wurde in der Besichtigung erstellt und kann nur dort geändert werden');
       const old = db.offers[eventId];
       const b = await readJson(req);
       const o = { ...cleanTexts(b, OFFER_KEYS), ...cleanCalc(pick(b, ['net', 'calcNet', 'validDays', 'showItems', 'pauschal'])) };
@@ -443,7 +446,7 @@ async function handle(req, res) {
   return send(res, 404, { error: 'nicht gefunden' });
 }
 const COMPANY_KEYS = ['name', 'street', 'city', 'phone', 'email', 'web', 'uid', 'fn', 'bank', 'iban', 'bic', 'intro', 'closing', 'validDays'];
-const OFFER_KEYS = ['date', 'subject', 'salutation', 'customer', 'addressLines', 'intro', 'closing', 'jobDate', 'jobMode', 'jobFrom', 'jobTo', 'jobDates', 'jobTime'];
+const OFFER_KEYS = ['date', 'subject', 'salutation', 'customer', 'addressLines', 'intro', 'closing', 'jobDate', 'jobMode', 'jobFrom', 'jobTo', 'jobDates', 'jobTime', 'places'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && k in o).map(k => [k, o[k]]));
 // Nur bekannte Felder, nur Text, begrenzte Länge
 function cleanTexts(b, keys) {

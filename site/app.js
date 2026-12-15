@@ -1338,7 +1338,8 @@ async function renderCalcBox(ev) {
     const only = priceOnly(ev);
     const sum = !cur ? '(Vorschlag)' : (only ? `· Gesamtpreis ${eur(calcTotals(c).gross)}` : `· Gewinn ${eur(calcTotals(c).profit)}`) + (base ? ` (${baseFrom})` : '');
     const offerBtn = own ? `<button type="button" class="offer-btn" id="btnOffer">📄 Angebot ${esc(own.no)} öffnen</button>`
-      : parentOffer ? `<button type="button" class="offer-btn" id="btnOffer" data-parent="${esc(parentId)}">📄 Angebot ${esc(parentOffer.no)} ${parentId === ev.fromVisit ? 'der Besichtigung' : 'vom ersten Tag'} öffnen</button>`
+      : parentOffer ? `<button type="button" class="offer-btn" id="btnOfferPdf" data-parent="${esc(parentId)}">📄 Angebot ${esc(parentOffer.no)} als PDF</button>
+        <p class="hint offer-note">Das Angebot wurde ${parentId === ev.fromVisit ? 'in der Besichtigung' : 'am ersten Tag'} erstellt und kann nur dort geändert werden.</p>`
       : cur ? '<button type="button" class="offer-btn" id="btnOffer">📄 Angebot erstellen</button>' : '';
     box.innerHTML = `<details class="calc" ${cur ? 'open' : ''}><summary>💶 Kalkulation ${sum}</summary>
       ${empty ? '<p class="hint">Tipp: Trag zuerst unter ⚙︎ → „Kalkulation: Standardsätze“ eure Sätze ein, dann rechnet die App alles vor.</p>' : ''}
@@ -1622,11 +1623,14 @@ function offerDefaults(ev, c, co) {
 const offerItemRow = (x = {}) => `<div class="sub-row offer-row"><input type="text" class="oi-text" placeholder="Leistung" value="${esc(x.text || '')}">
   <span class="unit-wrap oi-price-wrap"><input type="text" inputmode="decimal" class="oi-price" placeholder="0" value="${x.price ? String(x.price).replace('.', ',') : ''}"><span class="unit">€</span></span>
   <button type="button" class="sub-del" aria-label="Entfernen">×</button></div>`;
+const offerPlaces = (ev, c) => [['Beladeadresse', ev.fromAddress || ev.address, plainAccess(ev.fromFloor || ev.floor, ev.fromLift || ev.lift)],
+  ['Entladeadresse', ev.toAddress || c.toAddress, plainAccess(ev.toFloor || c.toFloor, ev.toLift || c.toLift)]].filter(x => x[1]);
 function readOffer() {
   const f = $('#formOffer');
   const o = { subject: f.subject.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), ...readJob(), salutation: f.salutation.value.trim(),
     intro: f.intro.value.trim(), closing: f.closing.value.trim(), pauschal: f.pauschal.checked ? 1 : 0, showItems: f.showItems.checked && !f.pauschal.checked ? 1 : 0, validDays: Math.max(1, Math.round(num(f.validDays.value)) || 14),
     items: [...document.querySelectorAll('#offerItems .offer-row')].map(r => ({ text: r.querySelector('.oi-text').value.trim(), price: num(r.querySelector('.oi-price').value) })).filter(x => x.text) };
+  o.places = JSON.stringify(offerPlaces(offerEv, offerCalc)).slice(0, 2000);
   o.calcNet = Math.round(calcTotals(offerCalc).net * 100) / 100;
   o.net = o.showItems ? Math.round(o.items.reduce((a, x) => a + x.price, 0) * 100) / 100 : num(f.net.value);
   return o;
@@ -1641,11 +1645,10 @@ function updateOfferLive() {
     <div class="k-sum big"><span>${o.pauschal ? 'Pauschalpreis' : 'Gesamtpreis'}</span><span>${eur(o.net * (1 + VAT))}</span></div>`;
 }
 let offerReturnId = null, offerTargetId = null;
-async function openOffer(parentId) {
-  // Angebot der Besichtigung: dort öffnen und speichern, damit es nur eine Fassung mit einer Nummer gibt
-  // Daten (Adressen, Kalkulation) kommen immer vom offenen Termin, gespeichert wird beim Angebot der Besichtigung
+async function openOffer() {
+  // Ändern nur in dem Termin, in dem das Angebot erstellt wurde
   const ev = calcEvent; if (!ev) return;
-  offerReturnId = ev.id; offerTargetId = parentId || ev.id;
+  offerReturnId = ev.id; offerTargetId = ev.id;
   try {
     const [r, co, saved] = await Promise.all([getRates(), getCompany(), getOffer(offerTargetId)]);
     offerEv = ev; offerCalc = { ...calcDefaults(ev, r), ...(calcNow() || {}) }; offerSaved = saved;
@@ -1736,8 +1739,9 @@ async function buildOfferPdf(o, coRaw, ev, c, tight = false) {
   for (const s of d.wrap(o.intro, R - L)) { need(14); d.text(L, y, s, { size: 10 }); y += 14; }
   y += G.intro;
   // Einsatzorte
-  const places = [['Beladeadresse', ev.fromAddress || ev.address, plainAccess(ev.fromFloor || ev.floor, ev.fromLift || ev.lift)],
-    ['Entladeadresse', ev.toAddress || c.toAddress, plainAccess(ev.toFloor || c.toFloor, ev.toLift || c.toLift)], ...jobPlaces(o)].filter(x => x[1]);
+  // Orte so, wie sie beim Speichern im Angebot standen (ältere Angebote: aus Termin und Kalkulation)
+  let saved = null; try { saved = o.places ? JSON.parse(o.places) : null; } catch {}
+  const places = [...(Array.isArray(saved) ? saved : offerPlaces(ev, c)), ...jobPlaces(o)].filter(x => x[1]);
   for (const [k, v, sub] of places) {
     const lines = d.wrap(v + (sub ? ` (${sub})` : ''), R - L - 110);
     need(lines.length * 13 + 3); d.text(L, y, k, { size: 9, color: grey });
@@ -1775,6 +1779,32 @@ async function buildOfferPdf(o, coRaw, ev, c, tight = false) {
   footer();
   return { bytes: d.bytes(), pages: d.pages.length };
 }
+async function makeOfferFile(o, ev, c) {
+  const co = await getCompany();
+  let pdf = await buildOfferPdf(o, co, ev, c);
+  // Passt es knapp nicht auf eine Seite, mit engeren Abständen noch einmal versuchen
+  if (pdf.pages > 1) { const t = await buildOfferPdf(o, co, ev, c, true); if (t.pages < pdf.pages) pdf = t; }
+  const safe = s => String(s || '').replace(/[\\/:*?"<>|]/g, '').trim();
+  return new File([pdf.bytes], `Angebot ${o.no} ${safe(o.customer)}.pdf`.replace(/\s+/g, ' ').trim(), { type: 'application/pdf' });
+}
+// Am Handy teilen (WhatsApp, Mail, PDF-Ansicht), sonst herunterladen
+async function deliverPdf(file, preferShare) {
+  if (preferShare && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: file.name }); return; } catch (err) { if (err.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+// Folgetermin: fertiges Angebot der Besichtigung nur als PDF, unverändert
+async function parentOfferPdf(parentId) {
+  try {
+    const pev = events.find(x => x.id === parentId); if (!pev) throw new Error('Besichtigung nicht gefunden');
+    const [r, o, pc] = await Promise.all([getRates(), getOffer(parentId), getCalc(parentId)]);
+    if (!o) throw new Error('Kein Angebot gefunden');
+    await deliverPdf(await makeOfferFile(o, pev, { ...calcDefaults(pev, r), ...(pc || {}) }), matchMedia('(pointer: coarse)').matches);
+  } catch (err) { alert('Das Angebot konnte nicht erstellt werden: ' + err.message); }
+}
 async function offerPdfFile() {
   const o = readOffer();
   if (!(o.net > 0)) throw new Error('Der Preis ist 0 €. Bitte einen Preis oder Einzelpreise eintragen.');
@@ -1785,13 +1815,7 @@ async function offerPdfFile() {
   // Erst speichern, damit das Angebot seine fortlaufende Nummer bekommt
   offerSaved = (await api('PUT', `/api/events/${encodeURIComponent(offerTargetId)}/offer`, o)).offer;
   $('#offerTitle').textContent = `Angebot ${offerSaved.no}`;
-  const co = await getCompany();
-  let pdf = await buildOfferPdf(offerSaved, co, offerEv, offerCalc);
-  // Passt es knapp nicht auf eine Seite, mit engeren Abständen noch einmal versuchen
-  if (pdf.pages > 1) { const t = await buildOfferPdf(offerSaved, co, offerEv, offerCalc, true); if (t.pages < pdf.pages) pdf = t; }
-  const bytes = pdf.bytes;
-  const safe = s => String(s || '').replace(/[\\/:*?"<>|]/g, '').trim();
-  return new File([bytes], `Angebot ${offerSaved.no} ${safe(offerSaved.customer)}.pdf`.replace(/\s+/g, ' ').trim(), { type: 'application/pdf' });
+  return makeOfferFile(offerSaved, offerEv, offerCalc);
 }
 $('#btnOfferRefresh').onclick = () => {
   const d = offerDefaults(offerEv, offerCalc, company || {});
@@ -1832,7 +1856,10 @@ $('#formOffer').pauschal.addEventListener('change', e => {
   updateOfferLive();
 });
 $('#formOffer').addEventListener('submit', e => e.preventDefault());
-$('#detailBody').addEventListener('click', e => { const b = e.target.closest('#btnOffer'); if (b) openOffer(b.dataset.parent); });
+$('#detailBody').addEventListener('click', e => {
+  if (e.target.closest('#btnOffer')) openOffer();
+  const p = e.target.closest('#btnOfferPdf'); if (p) parentOfferPdf(p.dataset.parent);
+});
 // Firmendaten
 $('#btnCompany').onclick = async () => {
   company = null;
