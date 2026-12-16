@@ -477,12 +477,14 @@ async function renderRetention() {
   try {
     const r = await api('GET', '/api/retention'); retentionLive = r.live;
     const due = `${r.due.photos} Fotos und ${r.due.videos} Videos`;
-    $('#retentionInfo').innerHTML = r.live ? `<b>Eingeschaltet.</b> Derzeit fällig: ${due}.` : `<b>Probebetrieb:</b> Es wird noch nichts gelöscht. Würde jetzt gelöscht: ${due}.`;
+    $('#retentionBadge').textContent = r.live ? '● Eingeschaltet' : '● Probebetrieb';
+    $('#retentionBadge').className = 'status-badge ' + (r.live ? 'on' : 'trial');
+    $('#retentionInfo').innerHTML = r.live ? `Fällige Fotos und Videos werden einmal am Tag endgültig gelöscht. Derzeit fällig: ${due}.` : `Es wird noch nichts gelöscht. Würde jetzt gelöscht: ${due}.`;
     $('#btnRetention').textContent = r.live ? 'Automatisches Löschen ausschalten' : 'Automatisches Löschen einschalten';
-    $('#btnRetention').className = r.live ? '' : 'primary';
+    $('#btnRetention').className = '';
     $('#btnRetention').onclick = async () => {
       if (!r.live && !confirm(`Automatisches Löschen einschalten?\n\nDanach löscht der Server einmal am Tag fällige Fotos und Videos endgültig. Jetzt fällig: ${due}.`)) return;
-      await api('PUT', '/api/retention', { live: !r.live }); renderRetention();
+      await api('PUT', '/api/retention', { live: !r.live }); await renderRetention(); syncSetNav();
     };
   } catch { box.hidden = true; }
 }
@@ -907,20 +909,49 @@ async function openSettings() {
   sForm.remindBefore.checked = settings.remindBefore;
   sForm.remindMinutes.value = settings.remindMinutes;
   sForm.onlyMine.checked = settings.onlyMine;
-  $('#meInfo').innerHTML = me ? `Angemeldet als <b>${esc(me.name)}</b>${me.role === 'admin' ? ' (Admin, du siehst alle Termine)' : '. Du siehst die Termine, bei denen du eingeteilt bist.'}` : '';
-  $('#btnUsers').hidden = me?.role !== 'admin';
-  $('#btnRates').hidden = me?.role !== 'admin';
-  $('#btnCompany').hidden = me?.role !== 'admin';
-  renderRetention();
-  renderInvoiceCfg();
+  $('#meInfo').innerHTML = me ? `<b>${esc(me.name)}</b> <span class="role-pill">${me.role === 'admin' ? 'Admin' : 'Mitarbeiter'}</span><br><small>${me.role === 'admin' ? 'Du siehst alle Termine.' : 'Du siehst die Termine, bei denen du eingeteilt bist.'}</small>` : '';
+  $('#meAvatar').textContent = (me?.name || '?').trim().charAt(0).toUpperCase();
+  for (const el of document.querySelectorAll('#dlgSettings [data-admin]')) el.hidden = me?.role !== 'admin';
+  retentionReady = renderRetention();
+  invoiceCfgReady = renderInvoiceCfg();
   $('#btnExport').hidden = me?.role !== 'admin';
   const local = store.get('events', []);
   const lp = await localPhotos();
   $('#uploadBox').hidden = !(local.length || lp.length) || store.get('uploaded', false);
-  $('#uploadInfo').textContent = `Auf diesem Gerät liegen noch ${local.length} Termine und ${lp.length} Fotos aus der Zeit vor dem Login.`;
+  $('#exportBox').hidden = me?.role !== 'admin';
+  $('#backupCard').hidden = me?.role !== 'admin' && $('#uploadBox').hidden;
+  renderCompanyPreview();
+  syncSetNav(); showPane(setPane);  $('#uploadInfo').textContent = `Auf diesem Gerät liegen noch ${local.length} Termine und ${lp.length} Fotos aus der Zeit vor dem Login.`;
   updateNotifyButton();
   $('#dlgSettings').showModal();
+  // später geladene Bereiche (Rechnungen, Löschen) in der Leiste nachziehen
+  Promise.allSettled([retentionReady, invoiceCfgReady]).then(() => { syncSetNav(); showPane(setPane); });
 }
+// Einstellungen am PC: Leiste links, rechts nur der gewählte Bereich (am Handy alles untereinander)
+let setPane = 'paneAccount', retentionReady = null, invoiceCfgReady = null;
+function syncSetNav() {
+  for (const b of document.querySelectorAll('#setNav [data-pane]')) b.hidden = !!$('#' + b.dataset.pane)?.hidden;
+}
+function showPane(id) {
+  if ($('#' + id)?.hidden) id = 'paneAccount';
+  setPane = id;
+  for (const sec of document.querySelectorAll('.set-panes > .set-card')) sec.classList.toggle('active', sec.id === id);
+  for (const b of document.querySelectorAll('#setNav [data-pane]')) {
+    const on = b.dataset.pane === id; b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+}
+$('#setNav').addEventListener('click', e => { const b = e.target.closest('[data-pane]'); if (b) showPane(b.dataset.pane); });
+async function renderCompanyPreview() {
+  const box = $('#companyPreview'); if (me?.role !== 'admin') return;
+  try {
+    company = null; const co = withDefaults(await getCompany());
+    box.innerHTML = `<b>${esc(co.name)}</b><br>${esc(co.street || '')}, ${esc(co.city || '')}<br>
+      <span class="${co.uid ? '' : 'miss'}">UID: ${esc(co.uid || 'fehlt noch')}</span> · <span class="${QR.ibanOk(co.iban) ? '' : 'miss'}">IBAN: ${esc(co.iban || 'fehlt noch')}</span>`;
+  } catch { box.innerHTML = ''; }
+}
+// Enter im Feld „Nächste Rechnungsnummer“ speichert nur die Nummer
+$('#invoiceNext').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#btnInvoiceNext').click(); } });
 sForm.addEventListener('submit', () => {
   Object.assign(settings, {
     remindDay: sForm.remindDay.checked, remindDayTime: sForm.remindDayTime.value || '18:00',
@@ -1933,7 +1964,7 @@ $('#formCompany').addEventListener('submit', async e => {
   e.preventDefault();
   const co = {}; for (const el of e.target.querySelectorAll('[name]')) co[el.name] = el.value.trim();
   if (co.iban && !QR.ibanOk(co.iban)) { $('#companyError').textContent = 'Die IBAN stimmt nicht (Prüfziffer falsch). Bitte genau prüfen, an diese IBAN geht das Geld.'; $('#companyError').hidden = false; return; }
-  try { company = (await api('PUT', '/api/company', co)).company; $('#dlgCompany').close(); }
+  try { company = (await api('PUT', '/api/company', co)).company; $('#dlgCompany').close(); renderCompanyPreview(); }
   catch (err) { $('#companyError').textContent = 'Speichern hat nicht geklappt: ' + err.message; $('#companyError').hidden = false; }
 });
 

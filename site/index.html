@@ -167,53 +167,98 @@
 </dialog>
 
 <!-- Einstellungen -->
-<dialog id="dlgSettings">
+<dialog id="dlgSettings" class="settings-dialog">
   <form id="formSettings" method="dialog">
-    <h3>Einstellungen</h3>
-    <fieldset>
-      <legend>Konto</legend>
-      <p id="meInfo"></p>
-      <div class="actions">
-        <button type="button" id="btnChangePw">Passwort ändern</button>
-        <button type="button" id="btnLogout">Abmelden</button>
-        <button type="button" id="btnUsers" class="primary">Mitarbeiter verwalten</button>
-        <button type="button" id="btnRates">Kalkulation: Standardsätze</button>
-        <button type="button" id="btnCompany">Firmendaten für Angebote</button>
+    <h3 class="set-h">⚙︎ Einstellungen</h3>
+    <div class="set-layout">
+      <nav class="set-nav" id="setNav" aria-label="Bereiche der Einstellungen">
+        <button type="button" data-pane="paneAccount"><span>👤</span> Konto</button>
+        <button type="button" data-pane="paneUsers" data-admin><span>👥</span> Mitarbeiter</button>
+        <button type="button" data-pane="paneCompany" data-admin><span>🏢</span> Firmendaten</button>
+        <button type="button" data-pane="paneRates" data-admin><span>💶</span> Kalkulation</button>
+        <button type="button" data-pane="invoiceCfgBox" data-admin><span>🧾</span> Rechnungen</button>
+        <button type="button" data-pane="retentionBox" data-admin><span>🖼️</span> Fotos und Videos</button>
+        <button type="button" data-pane="paneRemind"><span>🔔</span> Erinnerungen</button>
+        <button type="button" data-pane="backupCard"><span>💾</span> Sicherung</button>
+      </nav>
+      <div class="set-panes">
+        <section class="set-card" id="paneAccount">
+          <h4 class="set-title"><span class="set-ico">👤</span> Konto</h4>
+          <div class="set-profile">
+            <span class="set-avatar" id="meAvatar"></span>
+            <div class="set-me"><p id="meInfo"></p></div>
+          </div>
+          <div class="set-row">
+            <button type="button" id="btnChangePw">🔑 Passwort ändern</button>
+            <button type="button" id="btnLogout">↪ Abmelden</button>
+          </div>
+        </section>
+
+        <section class="set-card" id="paneUsers" data-admin>
+          <h4 class="set-title"><span class="set-ico">👥</span> Mitarbeiter <span class="lock">🔒 nur Admins</span></h4>
+          <p class="hint">Konten anlegen, Admin oder Mitarbeiter festlegen, Passwörter zurücksetzen und Mitarbeiter deaktivieren.</p>
+          <button type="button" id="btnUsers" class="primary">Mitarbeiter verwalten</button>
+        </section>
+
+        <section class="set-card" id="paneCompany" data-admin>
+          <h4 class="set-title"><span class="set-ico">🏢</span> Firmendaten <span class="lock">🔒 nur Admins</span></h4>
+          <p class="hint">Name, Adresse, UID-Nummer und Bankverbindung. So stehen sie im Briefkopf und in der Fußzeile von Angeboten und Rechnungen, und die IBAN kommt in den Zahlungs-QR-Code.</p>
+          <div class="set-company" id="companyPreview"></div>
+          <button type="button" id="btnCompany" class="primary">Firmendaten bearbeiten</button>
+        </section>
+
+        <section class="set-card" id="paneRates" data-admin>
+          <h4 class="set-title"><span class="set-ico">💶</span> Kalkulation <span class="lock">🔒 nur Admins</span></h4>
+          <p class="hint">Standardsätze für Stundenlohn, LKW, Kilometer, Material und Entsorgung. Die App schlägt sie bei jeder neuen Kalkulation vor.</p>
+          <button type="button" id="btnRates" class="primary">Standardsätze bearbeiten</button>
+        </section>
+
+        <section class="set-card" id="invoiceCfgBox" hidden>
+          <h4 class="set-title"><span class="set-ico">🧾</span> Rechnungen <span class="lock">🔒 nur Admins</span></h4>
+          <label>Nächste Rechnungsnummer<span class="inline-row"><input type="text" id="invoiceNext" maxlength="32" placeholder="2026-0001">
+            <button type="button" id="btnInvoiceNext">Speichern</button></span></label>
+          <p class="hint" id="invoiceNextInfo">Die App zählt danach lückenlos weiter. Trag hier die Nummer ein, die eure nächste Rechnung bekommen soll.</p>
+          <button type="button" id="btnInvoiceList" class="primary">🧾 Alle Rechnungen ansehen</button>
+        </section>
+
+        <section class="set-card" id="retentionBox" hidden>
+          <h4 class="set-title"><span class="set-ico">🖼️</span> Fotos und Videos automatisch löschen <span class="lock">🔒 nur Admins</span></h4>
+          <p><span class="status-badge" id="retentionBadge"></span></p>
+          <p id="retentionInfo"></p>
+          <p class="hint">Videos 3 Monate, Fotos 12 Monate nach dem Hochladen, frühestens nach dem Einsatztag. Solange ein Folgetermin reserviert ist, bleibt alles. Besichtigungen ohne Auftrag: 30 Tage nach der Besichtigung, oder sofort mit dem Knopf „Kein Auftrag“.</p>
+          <button type="button" id="btnRetention"></button>
+        </section>
+
+        <section class="set-card" id="paneRemind">
+          <h4 class="set-title"><span class="set-ico">🔔</span> Erinnerungen</h4>
+          <label class="check"><input type="checkbox" name="remindDay"> Am Vortag um
+            <input type="time" name="remindDayTime" class="inline"></label>
+          <label class="check"><input type="checkbox" name="remindBefore">
+            <input type="number" name="remindMinutes" min="5" max="600" step="5" class="inline num"> Minuten vorher</label>
+          <label class="check"><input type="checkbox" name="onlyMine"> Nur für Termine, bei denen ich eingeteilt bin</label>
+          <p class="hint">Erinnerungen kommen vorerst nur, solange die App geöffnet ist.</p>
+          <div class="set-row">
+            <button type="button" id="btnNotify">Benachrichtigungen erlauben</button>
+            <button type="submit" class="primary" value="save">Erinnerungen speichern</button>
+          </div>
+        </section>
+
+        <section class="set-card" id="backupCard">
+          <h4 class="set-title"><span class="set-ico">💾</span> Sicherung</h4>
+          <div id="exportBox">
+            <p class="hint">Alle Termine als Datei auf diesen Computer laden, zum Beispiel zum Aufheben.</p>
+            <button type="button" id="btnExport">⬇️ Termine als Datei herunterladen</button>
+          </div>
+          <div id="uploadBox" hidden>
+            <p class="hint" id="uploadInfo"></p>
+            <button type="button" id="btnUpload" class="primary">Alte Termine jetzt hochladen</button>
+          </div>
+        </section>
       </div>
-    </fieldset>
-    <fieldset id="invoiceCfgBox" hidden>
-      <legend>Rechnungen</legend>
-      <label>Nächste Rechnungsnummer<span class="inline-row"><input type="text" id="invoiceNext" maxlength="32" placeholder="2026-0001">
-        <button type="button" id="btnInvoiceNext">Speichern</button></span></label>
-      <p class="hint" id="invoiceNextInfo">Die App zählt danach lückenlos weiter. Trag hier die Nummer ein, die eure nächste Rechnung bekommen soll.</p>
-      <button type="button" id="btnInvoiceList">🧾 Alle Rechnungen</button>
-    </fieldset>
-    <fieldset id="retentionBox" hidden>
-      <legend>Fotos und Videos automatisch löschen</legend>
-      <p class="hint">Videos 3 Monate, Fotos 12 Monate nach dem Hochladen, frühestens nach dem Einsatztag. Solange ein Folgetermin reserviert ist, bleibt alles. Besichtigungen ohne Auftrag: 30 Tage nach der Besichtigung, oder sofort mit dem Knopf „Kein Auftrag“.</p>
-      <p id="retentionInfo"></p>
-      <button type="button" id="btnRetention"></button>
-    </fieldset>
-    <fieldset>
-      <legend>Erinnerungen</legend>
-      <label class="check"><input type="checkbox" name="remindDay"> Am Vortag um
-        <input type="time" name="remindDayTime" class="inline"></label>
-      <label class="check"><input type="checkbox" name="remindBefore">
-        <input type="number" name="remindMinutes" min="5" max="600" step="5" class="inline num"> Minuten vorher</label>
-      <label class="check"><input type="checkbox" name="onlyMine"> Nur für Termine, bei denen ich eingeteilt bin</label>
-      <button type="button" id="btnNotify">Benachrichtigungen erlauben</button>
-      <p class="hint">Erinnerungen kommen vorerst nur, solange die App geöffnet ist.</p>
-    </fieldset>
-    <fieldset id="uploadBox" hidden>
-      <legend>Alte Termine hochladen</legend>
-      <p class="hint" id="uploadInfo"></p>
-      <button type="button" id="btnUpload" class="primary">Jetzt hochladen</button>
-    </fieldset>
-    <div class="actions"><button type="button" id="btnExport">Sicherung herunterladen (Datei)</button></div>
-    <div class="actions">
+    </div>
+    <div class="actions set-foot">
       <span class="spacer"></span>
-      <button type="button" id="btnSettingsCancel">Abbrechen</button>
-      <button type="submit" class="primary" value="save">Speichern</button>
+      <button type="button" id="btnSettingsCancel">Schließen</button>
     </div>
   </form>
 </dialog>
