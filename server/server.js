@@ -256,6 +256,14 @@ async function handle(req, res) {
      Datum und Art werden mitgespeichert, damit die Stundenliste auch nach dem Löschen eines Termins stimmt. */
   /* Übergabeprotokoll mit Unterschrift des Kunden. Einmal unterschrieben bleibt es, wie es ist;
      nur Admins können es löschen, damit es neu gemacht werden kann. */
+  // Liste aller Protokolle für Admins, auch von gelöschten Terminen (ohne Unterschrift, die holt man einzeln)
+  if (p === '/api/protocols' && m === 'GET') {
+    if (!isAdmin) fail(403, 'Nur Admins');
+    const list = Object.entries(db.protocols || {}).map(([id, pr]) => ({ id, date: pr.event?.date || '', type: pr.event?.type || '', customer: pr.event?.customer || '',
+      customerName: pr.customerName, signedAt: pr.signedAt, noDamage: !!pr.noDamage, complete: !!pr.complete, deleted: !db.events[id] }));
+    list.sort((a, b) => (b.date + b.signedAt).localeCompare(a.date + a.signedAt));
+    return send(res, 200, { protocols: list });
+  }
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/protocol$/))) {
     if (!db.protocols || typeof db.protocols !== 'object') db.protocols = {};
     const eid = r[1], ev = db.events[eid];

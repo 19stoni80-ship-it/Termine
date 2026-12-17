@@ -196,6 +196,7 @@
         <button type="button" data-pane="paneUsers" data-admin><span>👥</span> Mitarbeiter</button>
         <button type="button" data-pane="paneTypes" data-admin><span>🏷️</span> Terminarten</button>
         <button type="button" data-pane="paneCustomers" data-admin><span>📇</span> Kundenkartei</button>
+        <button type="button" data-pane="paneProtocols" data-admin><span>✍️</span> Protokolle</button>
         <button type="button" data-pane="paneCompany" data-admin><span>🏢</span> Firmendaten</button>
         <button type="button" data-pane="paneRates" data-admin><span>💶</span> Kalkulation</button>
         <button type="button" data-pane="invoiceCfgBox" data-admin><span>🧾</span> Rechnungen</button>
@@ -234,6 +235,12 @@
           <h4 class="set-title"><span class="set-ico">📇</span> Kundenkartei <span class="lock">🔒 nur Admins</span></h4>
           <p class="hint">Alle Kunden mit Telefon, Adressen, Terminen und Rechnungen. Die Kartei füllt sich aus den Terminen von selbst. Beim Eintippen eines Kunden schlägt die App bekannte Kunden vor.</p>
           <button type="button" id="btnCustomers" class="primary">Kundenkartei öffnen</button>
+        </section>
+
+        <section class="set-card" id="paneProtocols" data-admin>
+          <h4 class="set-title"><span class="set-ico">✍️</span> Übergabeprotokolle <span class="lock">🔒 nur Admins</span></h4>
+          <p class="hint">Alle unterschriebenen Protokolle, auch die von gelöschten Terminen. Tippe auf „PDF“, um eines herunterzuladen.</p>
+          <div id="protoList" class="proto-list"></div>
         </section>
 
         <section class="set-card" id="paneCompany" data-admin>

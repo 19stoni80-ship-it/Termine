@@ -606,3 +606,10 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 .proto-dialog .check { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
 .proto-dialog .check input { flex: none; margin-top: 3px; }
 .proto-dialog .actions { flex-wrap: wrap; justify-content: flex-end; }
+
+/* Admin-Liste der Übergabeprotokolle */
+.proto-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.proto-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line, #e3e6e8); }
+.proto-row .proto-date { min-width: 6.5em; font-variant-numeric: tabular-nums; }
+.proto-row .proto-who { flex: 1; min-width: 0; }
+.proto-row button { flex: none; }

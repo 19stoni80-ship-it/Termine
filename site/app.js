@@ -1097,7 +1097,7 @@ async function openSettings() {
   $('#uploadBox').hidden = !(local.length || lp.length) || store.get('uploaded', false);
   $('#exportBox').hidden = me?.role !== 'admin';
   $('#backupCard').hidden = me?.role !== 'admin' && $('#uploadBox').hidden;
-  renderCompanyPreview();
+  renderCompanyPreview(); renderProtoList();
   syncSetNav(); showPane(setPane);  $('#uploadInfo').textContent = `Auf diesem Gerät liegen noch ${local.length} Termine und ${lp.length} Fotos aus der Zeit vor dem Login.`;
   updateNotifyButton();
   $('#dlgSettings').showModal();
@@ -1321,6 +1321,28 @@ pf.addEventListener('submit', async e => {
     sigDirty = false; $('#dlgProto').close(); openDetail(protoEv.id);
   } catch (ex) { err(ex.message); }
   finally { btn.disabled = false; }
+});
+// Admin-Liste aller Protokolle in den Einstellungen (auch gelöschte Termine)
+async function renderProtoList() {
+  const box = $('#protoList'); if (me?.role !== 'admin') { box.innerHTML = ''; return; }
+  box.innerHTML = '<p class="hint">Lädt …</p>';
+  let list;
+  try { list = (await api('GET', '/api/protocols')).protocols; } catch (err) { box.innerHTML = `<p class="error">${esc(err.message)}</p>`; return; }
+  if (!list.length) { box.innerHTML = '<p class="hint">Noch keine Protokolle.</p>'; return; }
+  box.innerHTML = list.map(x => `<div class="proto-row">
+    <span class="proto-date">${x.date ? esc(parseDate(x.date).toLocaleDateString('de-AT')) : ''}</span>
+    <span class="proto-who"><b>${esc(x.customer || x.customerName)}</b>${x.customer && x.customerName !== x.customer ? ` · unterschrieben von ${esc(x.customerName)}` : ''}${x.noDamage ? '' : ' · <b class="warn">Schäden</b>'}${x.deleted ? ' · <i>Termin gelöscht</i>' : ''}</span>
+    <button type="button" data-proto-pdf="${esc(x.id)}">📄 PDF</button></div>`).join('');
+}
+$('#protoList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-proto-pdf]'); if (!b) return;
+  b.disabled = true;
+  try {
+    const pr = (await api('GET', `/api/events/${encodeURIComponent(b.dataset.protoPdf)}/protocol`)).protocol;
+    if (!pr) throw new Error('Protokoll nicht gefunden');
+    await deliverPdf(new File([await buildProtocolPdf(pr)], `Übergabeprotokoll ${pr.event.date} ${(pr.event.customer || '').replace(/[\\/:*?"<>|]/g, '')}.pdf`.trim(), { type: 'application/pdf' }), matchMedia('(pointer: coarse)').matches);
+  } catch (err) { alert(err.message); }
+  finally { b.disabled = false; }
 });
 async function buildProtocolPdf(pr) {
   const co = { ...withDefaults({}), ...Object.fromEntries(Object.entries(pr.company || {}).filter(([, v]) => v)) };
