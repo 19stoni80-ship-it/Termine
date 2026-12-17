@@ -1357,7 +1357,7 @@ function drawTimesList() {
   for (const t of rows) (by[t.person] ||= []).push(t);
   const d = iso => parseDate(iso).toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit' });
   $('#timesBody').innerHTML = Object.entries(by).map(([person, list]) => `<h4 class="abs-h">${esc(person)} <span class="muted">· ${fmtH(list.reduce((a, t) => a + workMin(t), 0))}</span></h4>
-    <table class="tm-table"><thead><tr><th>Tag</th><th>Termin</th><th>Beginn</th><th>Ende</th><th>Pause</th><th>Stunden</th></tr></thead><tbody>
+    <table class="tm-table"><thead><tr><th>Tag</th><th>Termin</th><th>Beginn</th><th>Ende</th><th>Pause</th><th>Stunden</th>${me?.role === 'admin' ? '<th></th>' : ''}</tr></thead><tbody>
     ${list.map(t => `<tr><td>${esc(d(t.date))}</td><td>${esc(typeById(t.type).name)}${t.customer ? ' · ' + esc(t.customer) : ''}${t.deleted ? ' <small class="muted">(gelöscht)</small>' : ''}</td>
       <td>${esc(t.start)}</td><td>${t.end ? esc(t.end) : '<i>läuft</i>'}</td><td>${t.pause || 0} Min.</td><td>${t.end ? fmtH(workMin(t)) : ''}</td>
       ${me?.role === 'admin' ? `<td class="tm-act"><button type="button" data-tl="edit" data-eid="${esc(t.eventId)}" data-person="${esc(t.person)}" title="Ändern">✎</button><button type="button" class="danger" data-tl="del" data-eid="${esc(t.eventId)}" data-person="${esc(t.person)}" title="Löschen">✕</button></td>` : ''}</tr>`).join('')}</tbody></table>`).join('')

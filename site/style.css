@@ -592,3 +592,5 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 #timesPersonWrap[hidden] { display: none; }
 .tm-act { white-space: nowrap; }
 .tm-act button { padding: 2px 8px; margin-left: 4px; }
+#dlgTimes input, #dlgTimes select, #custSearch, .tm-row.edit input {
+  display: block; width: 100%; margin-top: 4px; padding: 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: #fff; font: inherit; }
