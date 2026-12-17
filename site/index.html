@@ -119,6 +119,22 @@
   </div>
 </dialog>
 
+<!-- Termin per WhatsApp an externe Personen -->
+<dialog id="dlgWa" class="wa-dialog">
+  <h3>Termin per WhatsApp senden</h3>
+  <p class="hint">Was soll mitgeschickt werden?</p>
+  <div id="waChecks" class="wa-checks"></div>
+  <label>Nachricht (kannst du noch ändern)<textarea id="waText" rows="11"></textarea></label>
+  <p class="hint">Danach wählst du in WhatsApp den Kontakt oder die Gruppe und tippst selbst auf Senden.</p>
+  <p class="hint" id="waInfo" aria-live="polite"></p>
+  <div class="actions">
+    <button type="button" id="btnWaCopy">📋 Text kopieren</button>
+    <span class="spacer"></span>
+    <button type="button" id="btnWaClose">Schließen</button>
+    <button type="button" id="btnWaOpen" class="primary wa-btn">📲 In WhatsApp öffnen</button>
+  </div>
+</dialog>
+
 <!-- Mehrtägigen Termin löschen -->
 <dialog id="dlgDelete">
   <h3>Termin löschen</h3>

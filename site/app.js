@@ -698,6 +698,7 @@ async function openDetail(id) {
       <span class="badge" style="--c:${t.color}">${esc(t.name)}</span>${isReserved(ev) ? ' <span class="res-badge">Reserviert</span>' : ''}
       <h3>${esc(eventTitle(ev))}</h3>
       <div class="d-when">📅 ${esc(fmtLong(parseDate(ev.date)))}<br>🕒 ${esc(ev.start)} – ${esc(ev.end)} Uhr</div>
+      <button type="button" class="wa-btn d-wa" id="btnDetailWa">📲 Per WhatsApp senden</button>
     </header>
     ${me?.role === 'admin' && ev.type !== 'lager' ? '<div id="calcBox"></div><div id="invoiceBox" class="inv-box"></div>' : ''}
     ${isReserved(ev) && me?.role === 'admin' ? `<div class="res-box"><span>Dieser Termin ist nur <b>reserviert</b> und noch nicht fix zugesagt.</span>
@@ -802,6 +803,90 @@ $('#detailBody').addEventListener('click', async e => {
     $('#formTitle').textContent = `${typeById(btn.dataset.new).name} aus Besichtigung anlegen`;
   }
 });
+/* ---------- Termin per WhatsApp an externe Personen ---------- */
+// Die App schreibt nur den Text; gesendet wird in WhatsApp selbst. Nichts wird am Server gespeichert.
+// Preise, Kalkulation, Angebote, Rechnungen, Fotos und Dateien kommen nie in den Text.
+let waEv = null, waEdited = false;
+function waOptions(ev) {
+  const days = seriesOf(ev);
+  const hasAccess = ['', 'from', 'to'].some(pre => { const k = n => pre ? pre + n[0].toUpperCase() + n.slice(1) : n; return ev[k('floor')] || ev[k('lift')] || ev[k('access')]; });
+  return [
+    ['when', 'Datum und Uhrzeit', true, true],
+    ['allDays', `Alle ${days.length} Tage`, false, days.length > 1],
+    ['type', 'Terminart', true, true],
+    ['place', ev.chain || ev.branch ? 'Filiale' : ev.fromAddress || ev.toAddress ? 'Adressen' : 'Adresse', true, !!(ev.address || ev.fromAddress || ev.toAddress || ev.branch || ev.city || ev.chain)],
+    ['customer', 'Kundenname', false, !!ev.customer],
+    ['phone', 'Telefonnummer', false, !!ev.phone],
+    ['access', 'Stockwerk, Lift und Zugang', false, hasAccess],
+    ['staff', 'Eingeteilte Mitarbeiter', false, staff(ev).length > 0],
+    ['note', 'Notiz', false, !!ev.note],
+  ].filter(o => o[3]);
+}
+function waBuild(ev, on) {
+  const t = typeById(ev.type), L = [];
+  const fmtD = x => { const d = parseDate(x.date); return ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d.getDay()] + ' ' + d.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' }); };
+  L.push('*Termin Eder & Steiner GmbH*');
+  if (isReserved(ev)) L.push('⚠️ Reserviert, noch nicht fix');
+  if (on.when) {
+    if (on.allDays) { L.push(`📅 ${seriesOf(ev).length} Tage:`); for (const x of seriesOf(ev)) L.push(`• ${fmtD(x)}, ${x.start} – ${x.end} Uhr${isReserved(x) && !isReserved(ev) ? ' (reserviert)' : ''}`); }
+    else { L.push(`📅 ${fmtLong(parseDate(ev.date))}`); L.push(`🕒 ${ev.start} – ${ev.end} Uhr`); }
+  } else if (on.allDays) L.push(`📅 ${seriesOf(ev).map(fmtD).join(', ')}`);
+  if (on.type) L.push(`🚚 ${t.name}`);
+  const acc = pre => {
+    const k = n => pre ? pre + n[0].toUpperCase() + n.slice(1) : n;
+    if (!on.access) return [];
+    const out = [];
+    const short = accessShort(ev[k('floor')], ev[k('lift')]); if (short) out.push(`   ${short}`);
+    if (ev[k('carry')]) out.push(`   Trageweg: ${ev[k('carry')]}`);
+    if (ev[k('noParking')] === 'Ja') out.push('   Halteverbotszone nötig');
+    if (ev[k('access')]) out.push(`   ${ev[k('access')]}`);
+    return out;
+  };
+  if (on.place) {
+    if (ev.chain || ev.branch || ev.city) {
+      L.push(`🏪 ${[ev.chain, ev.city].filter(Boolean).join(' ')}`);
+      if (ev.branch) { L.push(`📍 ${ev.branch}`); L.push(`Karte: ${mapUrl(ev.branch)}`); }
+    } else if (ev.fromAddress || ev.toAddress) {
+      if (ev.fromAddress) { L.push(`📍 Von: ${ev.fromAddress}`); L.push(...acc('from')); }
+      if (ev.toAddress) { L.push(`📍 Nach: ${ev.toAddress}`); L.push(...acc('to')); }
+      if (ev.fromAddress && ev.toAddress) L.push(`Route: ${routeUrl(ev.fromAddress, ev.toAddress)}`);
+      else L.push(`Karte: ${mapUrl(ev.fromAddress || ev.toAddress)}`);
+    } else if (ev.address) { L.push(`📍 ${ev.address}`); L.push(...acc('')); L.push(`Karte: ${mapUrl(ev.address)}`); }
+  } else if (on.access) { L.push(...['', 'from', 'to'].flatMap(acc).map(x => x.trim())); }
+  if (on.customer) L.push(`👤 ${ev.customer}`);
+  if (on.phone) L.push(`📞 ${ev.phone}`);
+  if (on.staff) L.push(`👷 ${staff(ev).join(', ')}`);
+  if (on.note) L.push(`📝 ${ev.note}`);
+  L.push('', 'Bitte kurz bestätigen. Danke!');
+  return L.join('\n');
+}
+const waOn = () => Object.fromEntries([...document.querySelectorAll('#waChecks input')].map(i => [i.value, i.checked]));
+function waRefresh() { $('#waText').value = waBuild(waEv, waOn()); waEdited = false; }
+function openWa(ev) {
+  waEv = ev; $('#waInfo').textContent = '';
+  $('#waChecks').innerHTML = waOptions(ev).map(([k, label, def]) =>
+    `<label class="wa-check"><input type="checkbox" value="${k}"${def ? ' checked' : ''}><span>${esc(label)}</span></label>`).join('');
+  waRefresh();
+  $('#dlgWa').showModal();
+}
+$('#detailBody').addEventListener('click', e => { if (!e.target.closest('#btnDetailWa')) return; const ev = events.find(x => x.id === detailId); if (ev) openWa(ev); });
+$('#waText').addEventListener('input', () => { waEdited = true; });
+$('#waChecks').addEventListener('change', e => {
+  if (waEdited && !confirm('Du hast den Text von Hand geändert. Soll er neu erstellt werden? Deine Änderungen gehen dabei verloren.')) { e.target.checked = !e.target.checked; return; }
+  waRefresh();
+});
+$('#btnWaOpen').onclick = () => {
+  const text = $('#waText').value.trim(); if (!text) return;
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  $('#waInfo').textContent = 'WhatsApp wird geöffnet. Dort Kontakt wählen und senden.';
+};
+$('#btnWaCopy').onclick = async () => {
+  const ta = $('#waText');
+  try { await navigator.clipboard.writeText(ta.value); }
+  catch { ta.select(); document.execCommand('copy'); }
+  $('#waInfo').textContent = 'Text kopiert. Du kannst ihn jetzt in WhatsApp einfügen.';
+};
+$('#btnWaClose').onclick = () => $('#dlgWa').close();
 /* ---------- Kopieren auf weitere Tage ---------- */
 const fmtDay = x => { const d = parseDate(x.date); return ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d.getDay()] + ' ' + String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.'; };
 // Alle Tage einer mehrtägigen Arbeit (Original + Kopien), nach Datum

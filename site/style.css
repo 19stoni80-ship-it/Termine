@@ -503,3 +503,12 @@ fieldset.plain:disabled #btnInvAddItem, fieldset.plain:disabled .sub-del { displ
 }
 .set-title .lock { white-space: nowrap; }
 .set-sub { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); } .set-sub h5 { margin: 0 0 6px; font-size: .95rem; }
+
+/* Termin per WhatsApp */
+button.wa-btn { border-color: #25d366; }
+button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff; }
+.wa-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 12px; }
+.wa-check { display: flex; align-items: center; gap: 6px; font-weight: normal; margin: 0; }
+.wa-check input { width: auto; margin: 0; }
+#waText { width: 100%; font-family: inherit; font-size: 14px; line-height: 1.4; resize: vertical; }
+.d-wa { margin-top: 10px; font-size: 14px; padding: 6px 12px; }
