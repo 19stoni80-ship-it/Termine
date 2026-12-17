@@ -80,10 +80,10 @@ function buildTypes() {
   const items = typeCfg.items || {};
   const all = BUILTIN_TYPES.map((t, i) => {
     const o = items[t.id] || {};
-    return { ...t, name: o.name || t.name, color: o.color || t.color, order: o.order ?? i * 10, deleted: !!o.deleted,
+    return { ...t, name: o.name || t.name, renamed: !!o.name && o.name !== t.name, invoiceName: o.invoiceName || '', color: o.color || t.color, order: o.order ?? i * 10, deleted: !!o.deleted,
       ...(o.spec && !FIXED_FIELD_TYPES.includes(t.id) ? { fields: specFields(o.spec), spec: o.spec } : {}) };
   });
-  for (const [id, o] of Object.entries(items)) if (o.custom) all.push({ id, custom: true, name: o.name, color: o.color, order: o.order || 0, deleted: !!o.deleted, spec: o.spec, fields: specFields(o.spec || {}) });
+  for (const [id, o] of Object.entries(items)) if (o.custom) all.push({ id, custom: true, name: o.name, invoiceName: o.invoiceName || '', color: o.color, order: o.order || 0, deleted: !!o.deleted, spec: o.spec, fields: specFields(o.spec || {}) });
   ALL_TYPES = all.sort((a, b) => a.order - b.order);
   TYPES = ALL_TYPES.filter(t => !t.deleted);
 }
@@ -1162,7 +1162,8 @@ function editType(t) {
   typeEditId = t?.id || null;
   const fixed = t && FIXED_FIELD_TYPES.includes(t.id);
   $('#typeEditTitle').textContent = t ? `${t.name} bearbeiten` : 'Neue Terminart';
-  tf.name.value = t?.name || ''; tf.color.value = t?.color || '#1f5fa8';
+  tf.name.value = t?.name || ''; tf.color.value = t?.color || '#1f5fa8'; tf.invoiceName.value = t?.invoiceName || '';
+  $('#typeInvWrap').hidden = t?.id === 'wlb';
   const sp = t ? (t.spec || fieldsSpec(t.fields)) : { customer: 'req', place: 'address', placeReq: true, phone: 'opt', access: false };
   tf.customer.value = sp.customer; tf.place.value = sp.place; tf.placeReq.checked = !!sp.placeReq; tf.phone.value = sp.phone; tf.access.checked = !!sp.access;
   $('#typeFields').hidden = fixed; $('#typeFixedHint').hidden = !fixed;
@@ -1175,6 +1176,7 @@ $('#btnTypeCancel').onclick = () => { tf.hidden = true; typeErr(''); };
 tf.addEventListener('submit', async e => {
   e.preventDefault();
   const body = { name: tf.name.value.trim(), color: tf.color.value };
+  if (!$('#typeInvWrap').hidden) body.invoiceName = tf.invoiceName.value.trim();
   if (!$('#typeFields').hidden) body.spec = { customer: tf.customer.value, place: tf.place.value, placeReq: tf.placeReq.checked, phone: tf.phone.value, access: tf.access.checked };
   const btn = tf.querySelector('button[type=submit]'); btn.disabled = true;
   try {
@@ -2287,7 +2289,7 @@ async function invoiceDefaults(ev) {
     subjectLine: t0.subjectPrefix ? `${t0.subjectPrefix} ${oneLine(ev.address || ev.fromAddress)}`.trim() : '', fixedNote: t0.fixedCustomer && !fixedTo ? 'missing' : fixedTo ? 'set' : '',
     addrChoices: uniqAddr([['Anschrift aus dem Angebot', o?.addressLines], [['uebersiedlung', 'transport'].includes(ev.type) ? 'Beladeadresse' : 'Einsatzort', ev.fromAddress || ev.address],
       ['Entladeadresse', ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)]]).filter(() => !t0.fixedCustomer),
-    typeName: t0.subjectPrefix ? '' : typeCfg.items?.[ev.type]?.name || ({ raeumung: 'Räumung', punsch: 'Punschlieferung', wahlplakat: 'Wahlplakatständer', hv: 'Halteverbotszone aufstellen' })[ev.type] || typeById(ev.type).name,
+    typeName: t0.subjectPrefix ? '' : t0.invoiceName || (t0.renamed ? t0.name : '') || ({ raeumung: 'Räumung', punsch: 'Punschlieferung', wahlplakat: 'Wahlplakatständer', hv: 'Halteverbotszone aufstellen' })[ev.type] || typeById(ev.type).name,
     moveType: ['uebersiedlung', 'transport'].includes(ev.type) || typeById(ev.type).spec?.place === 'route',
     placeFrom: t0.subjectPrefix ? '' : oneLine(ev.fromAddress || ev.address), placeTo: oneLine(ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)),
     serviceDate: ev.type === 'besichtigung' ? dAt(ev.date) : serviceDateOf(ev), items: items.length ? items : [{ text: '', price: 0 }],

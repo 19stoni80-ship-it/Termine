@@ -531,3 +531,6 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 .type-edit input[type=color] { width: 56px; height: 38px; padding: 2px; }
 .type-edit fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0 0; }
 .type-edit [hidden], .type-edit[hidden] { display: none !important; }
+.type-new { margin-bottom: 10px; }
+.type-edit input[type=color] { width: 72px; height: 44px; padding: 3px; cursor: pointer; }
+.type-actions button:disabled { opacity: .3; cursor: default; }

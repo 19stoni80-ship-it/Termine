@@ -462,26 +462,33 @@ async function handle(req, res) {
       const b = await readJson(req);
       const patch = typePatch('', b, true);
       const id = 'c' + (++cfg.seq);
-      const orders = Object.keys(BUILTIN_TYPES).map((k, i) => cfg.items[k]?.order ?? i * 10).concat(Object.values(cfg.items).map(x => x.order || 0));
+      const orders = Object.keys(BUILTIN_TYPES).map((k, i) => ownItem(cfg, k)?.order ?? i * 10).concat(Object.values(cfg.items).map(x => x.order || 0));
       const item = { custom: true, ...patch, order: Math.max(0, ...orders) + 10 };
+      if (!item.invoiceName) delete item.invoiceName;
       cfg.items[id] = item; save();
       return send(res, 201, { id, ...out() });
     }
     const id = decodeURIComponent(p.slice('/api/types/'.length));
     if (m === 'PUT' && /^[\w-]{1,40}$/.test(id)) {
-      if (!BUILTIN_TYPES[id] && !cfg.items[id]?.custom) fail(404, 'Terminart nicht gefunden');
+      if (!isBuiltin(id) && !ownItem(cfg, id)?.custom) fail(404, 'Terminart nicht gefunden');
       const patch = typePatch(id, await readJson(req), false);
-      const next = { ...(cfg.items[id] || {}), ...patch };
+      const next = { ...(ownItem(cfg, id) || {}), ...patch };
+      // eingebaute Art: Name nur speichern, wenn er wirklich vom eingebauten abweicht
+      if (isBuiltin(id) && next.name === BUILTIN_TYPES[id]) delete next.name;
+      if (!next.invoiceName) delete next.invoiceName;
       if (patch.deleted === true) {
         if (id === 'besichtigung') fail(400, 'Die Besichtigung kann nicht gelöscht werden, weil Folgetermine und das Löschen der Fotos darauf aufbauen.');
-        const active = [...Object.keys(BUILTIN_TYPES), ...Object.keys(cfg.items).filter(k => cfg.items[k].custom)].filter(k => k !== id && !cfg.items[k]?.deleted);
+        const active = [...Object.keys(BUILTIN_TYPES), ...Object.keys(cfg.items).filter(k => cfg.items[k].custom)].filter(k => k !== id && !ownItem(cfg, k)?.deleted);
         if (!active.length) fail(400, 'Mindestens eine Terminart muss bleiben.');
       }
       if (!next.deleted) {
-        const name = (next.name || BUILTIN_TYPES[id] || '').toLowerCase();
+        const name = (next.name || (isBuiltin(id) ? BUILTIN_TYPES[id] : '')).toLowerCase();
+        const nameOf = k => ownItem(cfg, k)?.name || (isBuiltin(k) ? BUILTIN_TYPES[k] : '');
         const clash = [...Object.keys(BUILTIN_TYPES), ...Object.keys(cfg.items)].filter((k, i, a) => a.indexOf(k) === i)
-          .some(k => k !== id && (BUILTIN_TYPES[k] || cfg.items[k]?.custom) && !cfg.items[k]?.deleted && (cfg.items[k]?.name || BUILTIN_TYPES[k] || '').toLowerCase() === name);
-        if (clash) fail(400, 'Es gibt schon eine Terminart mit diesem Namen.');
+          .some(k => k !== id && (isBuiltin(k) || ownItem(cfg, k)?.custom) && !ownItem(cfg, k)?.deleted && nameOf(k).toLowerCase() === name);
+        if (clash) fail(400, patch.deleted === false && ownItem(cfg, id)?.deleted
+          ? `Es gibt schon eine aktive Terminart „${next.name || BUILTIN_TYPES[id]}“. Bitte diese zuerst umbenennen, dann kannst du diese hier wiederherstellen.`
+          : 'Es gibt schon eine Terminart mit diesem Namen.');
       }
       cfg.items[id] = next; save();
       return send(res, 200, out());
@@ -642,6 +649,8 @@ const BUILTIN_TYPES = { uebersiedlung: 'Übersiedlung', transport: 'Transport', 
   besichtigung: 'Besichtigung', dove: 'Dove Tour', wahlplakat: 'Wahlplakatständer', wlb: 'WLB', angebot: 'Angebot schreiben', lager: 'Lager' };
 // Arten mit eigener Logik in der App: Felder bleiben fest
 const FIXED_FIELD_TYPES = ['uebersiedlung', 'raeumung', 'besichtigung', 'dove', 'wlb'];
+const isBuiltin = id => Object.hasOwn(BUILTIN_TYPES, id);
+const ownItem = (cfg, id) => Object.hasOwn(cfg.items, id) ? cfg.items[id] : undefined;
 function typesCfg() {
   if (!db.types || typeof db.types !== 'object') db.types = {};
   if (!db.types.items || typeof db.types.items !== 'object') db.types.items = {};
@@ -676,13 +685,18 @@ function typePatch(id, b, isNew) {
   }
   if ('order' in b) { if (!Number.isInteger(b.order) || Math.abs(b.order) > 1e6) fail(400, 'Reihenfolge ungültig'); out.order = b.order; }
   if ('deleted' in b) out.deleted = b.deleted === true;
+  if ('invoiceName' in b) {
+    const n = String(b.invoiceName ?? '').replace(/\s+/g, ' ').trim();
+    if (n.length > 60) fail(400, 'Die Bezeichnung auf der Rechnung darf höchstens 60 Zeichen haben.');
+    if (id !== 'wlb') out.invoiceName = n; // WLB: Betreff „EK + Adresse“
+  }
   if (isNew || 'spec' in b) {
     if (FIXED_FIELD_TYPES.includes(id)) fail(400, 'Die Felder dieser Terminart sind fest.');
     out.spec = cleanSpec(b.spec);
   }
   if (isNew) {
     const name = out.name.toLowerCase(), cfg = typesCfg();
-    const clash = Object.keys(BUILTIN_TYPES).some(k => !cfg.items[k]?.deleted && (cfg.items[k]?.name || BUILTIN_TYPES[k]).toLowerCase() === name)
+    const clash = Object.keys(BUILTIN_TYPES).some(k => !ownItem(cfg, k)?.deleted && (ownItem(cfg, k)?.name || BUILTIN_TYPES[k]).toLowerCase() === name)
       || Object.values(cfg.items).some(x => x.custom && !x.deleted && x.name.toLowerCase() === name);
     if (clash) fail(400, 'Es gibt schon eine Terminart mit diesem Namen.');
   }

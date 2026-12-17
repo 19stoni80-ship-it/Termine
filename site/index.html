@@ -480,7 +480,7 @@
 <!-- Mitarbeiter verwalten -->
 <dialog id="dlgTypes" class="types-dialog">
   <h3>Terminarten verwalten</h3>
-  <div id="typeList" class="type-list"></div>
+  <button type="button" id="btnTypeNew" class="primary type-new">+ Neue Terminart</button>
   <p id="typeError" class="error" hidden></p>
   <form id="formType" class="type-edit" hidden>
     <h4 id="typeEditTitle">Neue Terminart</h4>
@@ -488,6 +488,8 @@
       <label class="grow">Name<input name="name" maxlength="40" autocomplete="off" required></label>
       <label>Farbe<input type="color" name="color" value="#1f5fa8"></label>
     </div>
+    <label id="typeInvWrap">Bezeichnung auf der Rechnung (freiwillig)<input name="invoiceName" maxlength="60" autocomplete="off" placeholder="leer = wie bisher">
+      <small class="hint">Steht im Satz „Für unsere Leistungen, … erlauben wir uns zu verrechnen“, z. B. „Räumung“.</small></label>
     <fieldset id="typeFields">
       <legend>Felder</legend>
       <p class="hint">Datum, Beginn, Ende, Mitarbeiter und Notiz gibt es bei jeder Terminart.</p>
@@ -500,8 +502,8 @@
     <p class="hint" id="typeFixedHint" hidden>Diese Terminart hat eigene Funktionen in der App. Deshalb sind ihre Felder fest.</p>
     <div class="actions"><span class="spacer"></span><button type="button" id="btnTypeCancel">Abbrechen</button><button type="submit" class="primary">Speichern</button></div>
   </form>
+  <div id="typeList" class="type-list"></div>
   <div class="actions">
-    <button type="button" id="btnTypeNew" class="primary">+ Neue Terminart</button>
     <span class="spacer"></span><button type="button" id="btnTypesClose">Schließen</button>
   </div>
 </dialog>
