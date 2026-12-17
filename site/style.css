@@ -594,3 +594,12 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 .tm-act button { padding: 2px 8px; margin-left: 4px; }
 #dlgTimes input, #dlgTimes select, #custSearch, .tm-row.edit input {
   display: block; width: 100%; margin-top: 4px; padding: 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: #fff; font: inherit; }
+
+/* Übergabeprotokoll */
+.proto-dialog { width: min(640px, 96vw); }
+.sig-head { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-weight: 600; }
+.sig-head .link-btn { margin: 0; }
+.sig-pad { width: 100%; aspect-ratio: 3 / 1; border: 2px dashed #9aa3ab; border-radius: 10px; background: #fff; touch-action: none; cursor: crosshair; }
+.proto-ok { margin: 0 0 8px; }
+.proto-ok .warn { color: var(--danger); }
+#protoDamWrap[hidden] { display: none; }

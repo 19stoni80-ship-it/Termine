@@ -14,14 +14,16 @@ const PHOTO_DIR = path.join(DATA, 'photos');
 const VIDEO_DIR = path.join(DATA, 'videos');
 const FILE_DIR = path.join(DATA, 'files');
 const INVOICE_DIR = path.join(DATA, 'invoices');
+const PROTO_DIR = path.join(DATA, 'protocols'); // Unterschriften der Übergabeprotokolle
 const SESSION_DAYS = 60;
 fs.mkdirSync(PHOTO_DIR, { recursive: true });
 fs.mkdirSync(FILE_DIR, { recursive: true });
 fs.mkdirSync(VIDEO_DIR, { recursive: true });
 fs.mkdirSync(INVOICE_DIR, { recursive: true });
+fs.mkdirSync(PROTO_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {}, customers: {}, times: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {}, customers: {}, times: {}, protocols: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -252,6 +254,45 @@ async function handle(req, res) {
   if (p === '/api/events' && m === 'GET') return send(res, 200, { events: Object.values(db.events).filter(ev => canSee(ev, me)) });
   /* Arbeitszeiten je Termin und Mitarbeiter. Jeder trägt seine eigenen ein, Admins alle.
      Datum und Art werden mitgespeichert, damit die Stundenliste auch nach dem Löschen eines Termins stimmt. */
+  /* Übergabeprotokoll mit Unterschrift des Kunden. Einmal unterschrieben bleibt es, wie es ist;
+     nur Admins können es löschen, damit es neu gemacht werden kann. */
+  if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/protocol$/))) {
+    if (!db.protocols || typeof db.protocols !== 'object') db.protocols = {};
+    const ev = db.events[r[1]];
+    if (!ev || !canSee(ev, me)) fail(404, 'Termin nicht gefunden');
+    const file = path.join(PROTO_DIR, ev.id + '.jpg');
+    if (m === 'GET') {
+      const pr = db.protocols[ev.id];
+      if (!pr) return send(res, 200, { protocol: null });
+      let signature = '';
+      try { signature = 'data:image/jpeg;base64,' + fs.readFileSync(file).toString('base64'); } catch {}
+      return send(res, 200, { protocol: { ...pr, signature } });
+    }
+    if (m === 'POST') {
+      if (db.protocols[ev.id]) fail(409, 'Für diesen Termin gibt es schon ein unterschriebenes Protokoll.');
+      const b = await readJson(req, 600 * 1024);
+      const str = (v, max) => v == null ? '' : typeof v === 'string' ? v.trim().slice(0, max) : fail(400, 'Ungültige Angaben');
+      const customerName = str(b.customerName, 120);
+      if (!customerName) fail(400, 'Bitte den Namen der Person eintragen, die unterschreibt.');
+      const sig = typeof b.signature === 'string' && b.signature.startsWith('data:image/jpeg;base64,') ? Buffer.from(b.signature.slice(23), 'base64') : null;
+      if (!sig || sig.length < 500 || sig.length > 400 * 1024 || sig[0] !== 0xff || sig[1] !== 0xd8) fail(400, 'Bitte unterschreiben lassen.');
+      const pr = {
+        complete: b.complete === true, noDamage: b.noDamage === true, damages: str(b.damages, 2000), remarks: str(b.remarks, 2000), customerName,
+        signedAt: now(), by: me.name, team: Array.isArray(ev.people) ? ev.people.slice(0, 20) : [],
+        event: { type: ev.type, date: ev.date, start: ev.start, end: ev.end, customer: ev.customer || '', address: ev.address || '', fromAddress: ev.fromAddress || '', toAddress: ev.toAddress || '' },
+        company: (({ name, street, city, phone, email, web }) => ({ name, street, city, phone, email, web }))(companyNow()),
+      };
+      if (!pr.noDamage && !pr.damages) fail(400, 'Bitte die Schäden beschreiben oder „Keine Schäden“ ankreuzen.');
+      fs.writeFileSync(file + '.tmp', sig); fs.renameSync(file + '.tmp', file);
+      db.protocols[ev.id] = pr; saveNow();
+      return send(res, 201, { protocol: { ...pr, signature: b.signature } });
+    }
+    if (m === 'DELETE') {
+      if (!isAdmin) fail(403, 'Nur Admins können ein Protokoll löschen.');
+      delete db.protocols[ev.id]; fs.rmSync(file, { force: true }); save();
+      return send(res, 200, {});
+    }
+  }
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/times$/))) {
     if (!db.times || typeof db.times !== 'object') db.times = {};
     const eid = r[1], ev = db.events[eid];

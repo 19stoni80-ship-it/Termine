@@ -534,6 +534,23 @@
   <div class="actions"><span class="spacer"></span><button type="button" id="btnCustClose">Schließen</button></div>
 </dialog>
 
+<dialog id="dlgProto" class="proto-dialog">
+  <h3>Übergabeprotokoll</h3>
+  <p class="hint" id="protoWhat"></p>
+  <form id="formProto">
+    <label class="check"><input type="checkbox" name="complete" checked> Alle Arbeiten sind erledigt und alles wurde ordnungsgemäß übergeben.</label>
+    <label class="check"><input type="checkbox" name="noDamage" checked> Es sind keine Schäden entstanden.</label>
+    <label id="protoDamWrap" hidden>Schäden (was, wo)<textarea name="damages" rows="3" maxlength="2000" placeholder="z. B. Kratzer an der Kommode im Wohnzimmer"></textarea>
+      <small class="hint">Bitte Schäden zusätzlich als Foto im Termin festhalten.</small></label>
+    <label>Anmerkungen (freiwillig)<textarea name="remarks" rows="2" maxlength="2000"></textarea></label>
+    <label>Name der Person, die unterschreibt<input name="customerName" maxlength="120" autocomplete="off" required></label>
+    <div class="sig-head"><span>Unterschrift</span><button type="button" id="btnSigClear" class="link-btn">Neu unterschreiben</button></div>
+    <canvas id="sigPad" class="sig-pad" width="900" height="300"></canvas>
+    <p id="protoError" class="error" hidden></p>
+    <div class="actions"><span class="spacer"></span><button type="button" id="btnProtoCancel">Abbrechen</button><button type="submit" class="primary">Unterschrieben speichern</button></div>
+  </form>
+</dialog>
+
 <dialog id="dlgTimes" class="times-dialog">
   <h3>Stundenliste</h3>
   <div class="abs-row">

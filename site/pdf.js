@@ -11,7 +11,7 @@
   const rgb = hex => { const h = hex.replace('#', ''); return [0, 2, 4].map(i => n(parseInt(h.slice(i, i + 2), 16) / 255)).join(' '); };
 
   class Doc {
-    constructor() { this.pages = []; this.cur = null; this.img = null; this.addPage(); }
+    constructor() { this.pages = []; this.cur = null; this.imgs = []; this.addPage(); }
     get W() { return 595.28; } get H() { return 841.89; }
     addPage() { this.cur = []; this.pages.push(this.cur); }
     // y wird von oben gemessen, das rechnet der Schreiber um
@@ -23,7 +23,7 @@
     }
     rect(x, y, w, h, color) { this.cur.push(`${rgb(color)} rg ${n(x)} ${n(this.H - y - h)} ${n(w)} ${n(h)} re f`); }
     line(x1, y1, x2, y2, color = '#cfd6de', lw = 0.6) { this.cur.push(`${rgb(color)} RG ${n(lw)} w ${n(x1)} ${n(this.H - y1)} m ${n(x2)} ${n(this.H - y2)} l S`); }
-    image(jpeg, pxW, pxH, x, y, w, h) { this.img = { jpeg, pxW, pxH }; this.cur.push(`q ${n(w)} 0 0 ${n(h)} ${n(x)} ${n(this.H - y - h)} cm /Im1 Do Q`); }
+    image(jpeg, pxW, pxH, x, y, w, h) { this.imgs.push({ jpeg, pxW, pxH }); this.cur.push(`q ${n(w)} 0 0 ${n(h)} ${n(x)} ${n(this.H - y - h)} cm /Im${this.imgs.length} Do Q`); }
     // Zeilenumbruch nach Breite; leere Zeilen im Text bleiben erhalten
     wrap(s, maxW, font = 'F1', size = 10) {
       const out = [];
@@ -44,16 +44,17 @@
       const push = b => { if (typeof b === 'string') b = enc(b); parts.push(b); len += b.length; };
       const objs = []; // [nr, inhalt (string oder [kopf, bytes, fuß])]
       const nPages = this.pages.length;
-      const fontF1 = 3, fontF2 = 4, imgNr = 5, first = 6;
+      const fontF1 = 3, fontF2 = 4, imgNr = 5, first = imgNr + Math.max(1, this.imgs.length);
       const kids = this.pages.map((_, i) => `${first + i * 2} 0 R`).join(' ');
       objs.push([1, '<< /Type /Catalog /Pages 2 0 R >>']);
       objs.push([2, `<< /Type /Pages /Kids [${kids}] /Count ${nPages} >>`]);
       objs.push([fontF1, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>']);
       objs.push([fontF2, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>']);
-      if (this.img) objs.push([imgNr, [`<< /Type /XObject /Subtype /Image /Width ${this.img.pxW} /Height ${this.img.pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${this.img.jpeg.length} >>\nstream\n`, this.img.jpeg, '\nendstream']]);
-      else objs.push([imgNr, '<< >>']);
+      this.imgs.forEach((im, i) => objs.push([imgNr + i, [`<< /Type /XObject /Subtype /Image /Width ${im.pxW} /Height ${im.pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.jpeg.length} >>\nstream\n`, im.jpeg, '\nendstream']]));
+      if (!this.imgs.length) objs.push([imgNr, '<< >>']);
+      const xobj = this.imgs.length ? ` /XObject << ${this.imgs.map((_, i) => `/Im${i + 1} ${imgNr + i} 0 R`).join(' ')} >>` : '';
       this.pages.forEach((ops, i) => {
-        const res = `<< /Font << /F1 ${fontF1} 0 R /F2 ${fontF2} 0 R >>${this.img ? ` /XObject << /Im1 ${imgNr} 0 R >>` : ''} >>`;
+        const res = `<< /Font << /F1 ${fontF1} 0 R /F2 ${fontF2} 0 R >>${xobj} >>`;
         objs.push([first + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(this.W)} ${n(this.H)}] /Resources ${res} /Contents ${first + i * 2 + 1} 0 R >>`]);
         const body = enc(ops.join('\n'));
         objs.push([first + i * 2 + 1, [`<< /Length ${body.length} >>\nstream\n`, body, '\nendstream']]);
