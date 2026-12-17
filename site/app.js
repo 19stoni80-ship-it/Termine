@@ -50,6 +50,7 @@ const TYPES = [
   { id: 'besichtigung',  name: 'Besichtigung',      color: '#1f7a4d', fields: [['customer', true], ['address', true], ...ACCESS.map(([k]) => [k, false]), ['phone', true]] },
   { id: 'dove',          name: 'Dove Tour',         color: '#c2185b', fields: [['chain', true], ['city', true], ['branch', true]] },
   { id: 'wahlplakat',    name: 'Wahlplakatständer', color: '#b4651a', fields: CUSTOMER },
+  { id: 'wlb',           name: 'WLB',               color: '#3d9be0', fields: CUSTOMER },
   { id: 'angebot',       name: 'Angebot schreiben', color: '#827717', fields: [['customer', true], ['phone', false], ['address', false]] },
   { id: 'lager',         name: 'Lager',             color: '#5f6b7a', fields: [] },
 ];
@@ -1323,7 +1324,7 @@ const num = v => {
 };
 // Zuschlag Tragen: irgendeine Adresse ab dem 1. Stock ohne (großen) Lift
 const needsCarry = pairs => pairs.some(([f, l]) => f && floorLevel(f) >= 1 && (l === 'Nein' || (l || '').startsWith('Ja, aber klein')));
-const TRUCK_TYPES = ['uebersiedlung', 'transport', 'raeumung', 'punsch', 'wahlplakat', 'hv'];
+const TRUCK_TYPES = ['uebersiedlung', 'transport', 'raeumung', 'punsch', 'wahlplakat', 'hv', 'wlb'];
 // Vorschlag aus dem Termin und den Standardsätzen
 function calcDefaults(ev, r) {
   const hours = Math.max(0, (toMin(ev.end) - toMin(ev.start)) / 60);
