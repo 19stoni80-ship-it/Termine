@@ -42,6 +42,7 @@
     <h4>Mitarbeiter</h4>
     <div id="peopleLegend"></div>
     <button type="button" id="btnAbsSide" class="abs-side">🌴 Urlaub und Krankenstand</button>
+    <button type="button" id="btnTimesSide" class="abs-side">⏱ Stundenliste</button>
     <button type="button" id="btnCustSide" class="abs-side" hidden>📇 Kundenkartei</button>
     <datalist id="custList"></datalist>
   </aside>
@@ -200,6 +201,7 @@
         <button type="button" data-pane="invoiceCfgBox" data-admin><span>🧾</span> Rechnungen</button>
         <button type="button" data-pane="retentionBox" data-admin><span>🖼️</span> Fotos und Videos</button>
         <button type="button" data-pane="paneAbsence"><span>🌴</span> Urlaub und Krankenstand</button>
+        <button type="button" data-pane="paneTimes"><span>⏱</span> Arbeitszeiten</button>
         <button type="button" data-pane="paneRemind"><span>🔔</span> Erinnerungen</button>
         <button type="button" data-pane="backupCard"><span>💾</span> Sicherung</button>
       </nav>
@@ -276,6 +278,12 @@
           <h4 class="set-title"><span class="set-ico">🌴</span> Urlaub und Krankenstand</h4>
           <p class="hint" id="absPaneHint"></p>
           <button type="button" id="btnAbsences" class="primary">Abwesenheiten ansehen und eintragen</button>
+        </section>
+
+        <section class="set-card" id="paneTimes">
+          <h4 class="set-title"><span class="set-ico">⏱</span> Arbeitszeiten</h4>
+          <p class="hint" id="timesPaneHint">Arbeitszeiten trägst du im Termin ein. Hier siehst du die Stundenliste pro Monat und kannst sie herunterladen.</p>
+          <button type="button" id="btnTimes" class="primary">Stundenliste öffnen</button>
         </section>
 
         <section class="set-card" id="paneRemind">
@@ -524,6 +532,19 @@
     <div id="custInvoices" class="cust-sub"></div>
   </form>
   <div class="actions"><span class="spacer"></span><button type="button" id="btnCustClose">Schließen</button></div>
+</dialog>
+
+<dialog id="dlgTimes" class="times-dialog">
+  <h3>Stundenliste</h3>
+  <div class="abs-row">
+    <label>Monat<input type="month" id="timesMonth"></label>
+    <label id="timesPersonWrap">Mitarbeiter<select id="timesPerson"></select></label>
+  </div>
+  <div id="timesBody"></div>
+  <div class="actions">
+    <button type="button" id="btnTimesCsv">⬇ Als Tabelle (CSV) herunterladen</button>
+    <span class="spacer"></span><button type="button" id="btnTimesClose">Schließen</button>
+  </div>
 </dialog>
 
 <dialog id="dlgAbsences" class="abs-dialog">

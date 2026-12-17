@@ -21,7 +21,7 @@ fs.mkdirSync(VIDEO_DIR, { recursive: true });
 fs.mkdirSync(INVOICE_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {}, customers: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {}, customers: {}, times: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -58,6 +58,7 @@ function checkPw(user, pw) {
   return crypto.timingSafeEqual(h, Buffer.from(user.hash, 'hex'));
 }
 const pwOk = pw => typeof pw === 'string' && pw.length >= 8 && pw.length <= 200;
+const atDate = iso => iso.split('-').reverse().join('.');
 const nameKey = n => String(n || '').trim().toLowerCase();
 const publicUser = (u, full) => full
   ? { id: u.id, name: u.name, role: u.role, active: u.active, mustChange: !!u.mustChange }
@@ -249,6 +250,47 @@ async function handle(req, res) {
   /* Termine */
   // Admins sehen alle Termine, alle anderen nur die, bei denen sie eingeteilt sind
   if (p === '/api/events' && m === 'GET') return send(res, 200, { events: Object.values(db.events).filter(ev => canSee(ev, me)) });
+  /* Arbeitszeiten je Termin und Mitarbeiter. Jeder trägt seine eigenen ein, Admins alle.
+     Datum und Art werden mitgespeichert, damit die Stundenliste auch nach dem Löschen eines Termins stimmt. */
+  if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/times$/))) {
+    if (!db.times || typeof db.times !== 'object') db.times = {};
+    const ev = db.events[r[1]];
+    if (!ev || !canSee(ev, me)) fail(404, 'Termin nicht gefunden');
+    if (m === 'GET') return send(res, 200, { times: db.times[ev.id] || {} });
+    if (m === 'PUT') {
+      const b = await readJson(req);
+      const person = typeof b.person === 'string' ? b.person : '';
+      const team = Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person];
+      if (!team.includes(person)) fail(400, 'Diese Person ist bei dem Termin nicht eingeteilt.');
+      if (!isAdmin && nameKey(person) !== nameKey(me.name)) fail(403, 'Du kannst nur deine eigenen Zeiten eintragen.');
+      const hm = v => v === '' || v == null ? '' : typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : fail(400, 'Bitte die Uhrzeit als hh:mm eintragen.');
+      const start = hm(b.start), end = hm(b.end);
+      const pause = b.pause == null || b.pause === '' ? 0 : Number.isInteger(b.pause) && b.pause >= 0 && b.pause <= 600 ? b.pause : fail(400, 'Pause bitte in ganzen Minuten (0 bis 600).');
+      const all = db.times[ev.id] ||= {};
+      if (!start && !end) { delete all[person]; if (!Object.keys(all).length) delete db.times[ev.id]; save(); return send(res, 200, { times: db.times[ev.id] || {} }); }
+      if (!start) fail(400, 'Bitte den Beginn eintragen.');
+      if (end) {
+        const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
+        if (mins(end) <= mins(start)) fail(400, 'Das Ende muss nach dem Beginn liegen.');
+        if (pause >= mins(end) - mins(start)) fail(400, 'Die Pause ist länger als die Arbeitszeit.');
+      }
+      const note = typeof b.note === 'string' ? b.note.trim().slice(0, 200) : '';
+      all[person] = { start, end, pause, note, date: ev.date, type: ev.type, customer: ev.customer || '', by: me.name, updated: now() };
+      save();
+      return send(res, 200, { times: all });
+    }
+  }
+  if (p === '/api/times' && m === 'GET') {
+    const month = url.searchParams.get('month') || '';
+    if (!/^\d{4}-\d{2}$/.test(month)) fail(400, 'Monat fehlt');
+    const out = [];
+    for (const [eventId, per] of Object.entries(db.times || {})) for (const [person, t] of Object.entries(per)) {
+      if (!t.date?.startsWith(month)) continue;
+      if (!isAdmin && nameKey(person) !== nameKey(me.name)) continue;
+      out.push({ eventId, person, ...t, deleted: !db.events[eventId] });
+    }
+    return send(res, 200, { times: out.sort((a, b) => a.person.localeCompare(b.person) || a.date.localeCompare(b.date) || a.start.localeCompare(b.start)) });
+  }
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})$/))) {
     const id = r[1];
     if (db.events[id] && !canSee(db.events[id], me)) fail(404, 'Termin nicht gefunden');
@@ -258,6 +300,7 @@ async function handle(req, res) {
       if (!isAdmin) ev.status = db.events[id]?.status || '';
       if (!canSee(ev, me)) fail(403, 'Du kannst nur Termine speichern, bei denen du selbst eingeteilt bist.');
       linkCustomer(ev, db.events[id]);
+      for (const t of Object.values(db.times?.[id] || {})) Object.assign(t, { date: ev.date, type: ev.type, customer: ev.customer || '' });
       db.events[id] = ev; save();
       return send(res, 200, { event: ev });
     }
@@ -475,7 +518,7 @@ async function handle(req, res) {
       if (b.note != null && typeof b.note !== 'string') fail(400, 'Bemerkung ungültig');
       // gleiche Person, gleiche Art, überlappender Zeitraum: doppelt. Urlaub, der in Krankenstand übergeht, bleibt erlaubt.
       const dup = Object.values(db.absences).find(x => x.person === person && x.kind === kind && x.from <= b.to && x.to >= b.from);
-      if (dup) fail(409, `Für ${person} ist in diesem Zeitraum schon ${({ urlaub: 'Urlaub', krank: 'Krankenstand', sonstiges: 'eine Abwesenheit' })[kind]} eingetragen (${dup.from} bis ${dup.to}).`);
+      if (dup) fail(409, `Für ${person} ist in diesem Zeitraum schon ${({ urlaub: 'Urlaub', krank: 'Krankenstand', sonstiges: 'eine Abwesenheit' })[kind]} eingetragen (${atDate(dup.from)} bis ${atDate(dup.to)}).`);
       const a = { id: newId(), person, from: b.from, to: b.to, kind, note: (b.note || '').trim().slice(0, 200), by: me.name, created: now() };
       db.absences[a.id] = a; save();
       return send(res, 201, { absence: a });
@@ -734,13 +777,17 @@ const nameKeys = c => [c.name, ...(c.aliases || [])].map(normName);
 function linkCustomer(ev, old) {
   if (!db.customers || typeof db.customers !== 'object') db.customers = {};
   delete ev.customerId;
+  // Auswahl im Formular bei gleichnamigen Kunden: Karten-id oder 'new'
+  const pick = typeof ev.customerPick === 'string' ? ev.customerPick : ''; delete ev.customerPick;
   const prevId = old?.customerId && Object.hasOwn(db.customers, old.customerId) ? old.customerId : null;
   const name = String(ev.customer || '').trim();
   let c = null;
   if (name && !NO_CARD_TYPES.includes(ev.type)) {
     const n = normName(name), ph = digits(ev.phone);
     // Name im Termin unverändert: bei der bisherigen Karte bleiben, auch wenn die Karte umbenannt wurde
-    if (prevId && (normName(old.customer) === n || nameKeys(db.customers[prevId]).includes(n))) c = db.customers[prevId];
+    if (pick && pick !== 'new' && Object.hasOwn(db.customers, pick) && nameKeys(db.customers[pick]).includes(n)) c = db.customers[pick];
+    else if (pick === 'new') { c = { id: newId(), name: name.slice(0, 200), phone: '', email: '', note: '', addresses: [], aliases: [], eventIds: [], created: now() }; db.customers[c.id] = c; }
+    if (!c && prevId && (normName(old.customer) === n || nameKeys(db.customers[prevId]).includes(n))) c = db.customers[prevId];
     if (!c) {
       let cand = Object.values(db.customers).filter(x => nameKeys(x).includes(n) && (!ph || !x.phone || digits(x.phone) === ph));
       if (cand.length > 1 && ph) { const exact = cand.filter(x => digits(x.phone) === ph); if (exact.length) cand = exact; }

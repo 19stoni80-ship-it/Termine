@@ -333,7 +333,7 @@ function openForm(ev, preset = {}) {
   renderStaff(ev ? staff(ev) : base.people);
   markAbsentStaff();
   form.querySelector('.extra').innerHTML = '';
-  extraCache = {};
+  extraCache = {}; delete form.dataset.custPick;
   updateExtraFields();
   form.querySelectorAll('.extra [name]').forEach(el => el.value = base[el.name] || '');
   form.querySelectorAll('.invalid').forEach(el => el.classList.remove('invalid'));
@@ -383,6 +383,7 @@ form.addEventListener('submit', async e => {
   // Felder, die bei dieser Art inzwischen entfernt wurden: gespeicherte Werte behalten, solange die Art gleich bleibt
   for (const k of ALL_FIELDS) data[k] = own.includes(k) ? form[k].value.trim() : old0 && old0.type === data.type ? (old0[k] || '') : '';
   if (t.fixedCustomer) data.customer = t.fixedCustomer;
+  if (form.dataset.custPick) data.customerPick = form.dataset.custPick;
   const old = events.find(x => x.id === formEventId);
   const ev = { ...(old || {}), ...data, ...(!old && linkFromVisit ? { fromVisit: linkFromVisit } : {}) };
   const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
@@ -776,7 +777,7 @@ async function openDetail(id) {
     ${me?.role === 'admin' && ev.type !== 'lager' ? '<div id="calcBox"></div><div id="invoiceBox" class="inv-box"></div>' : ''}
     ${isReserved(ev) && me?.role === 'admin' ? `<div class="res-box"><span>Dieser Termin ist nur <b>reserviert</b> und noch nicht fix zugesagt.</span>
       <button type="button" class="primary" id="btnConfirm">✓ Als fix bestätigen</button></div>` : ''}
-    ${sections.join('')}${create}${changed}</div>`;
+    ${sections.join('')}${ev.type !== 'lager' && team.length ? '<section class="d-sec" id="timesBox"></section>' : ''}${create}${changed}</div>`;
   $('#dlgDetail').showModal();
   // PDF-Dateien des Termins und ggf. der Besichtigung
   const fileGroups = [[ev.id, 'PDF-Dateien']];
@@ -792,6 +793,7 @@ async function openDetail(id) {
   }
   if ($('#calcBox')) renderCalcBox(ev);
   if ($('#invoiceBox')) renderInvoiceBox(ev);
+  if ($('#timesBox')) renderTimesBox(ev);
   // Videos des Termins und ggf. der Besichtigung
   let ownMedia = 0;
   const vGroups = [[ev.id, 'Videos']];
@@ -1187,6 +1189,7 @@ function fillFromCustomer(c) {
 }
 form.addEventListener('change', e => {
   if (e.target.name !== 'customer' || me?.role !== 'admin') return;
+  delete form.dataset.custPick;
   form.querySelector('.cust-pick')?.remove();
   const n = normName(e.target.value);
   const hits = customers.filter(x => [x.name, ...(x.aliases || [])].some(a => normName(a) === n));
@@ -1199,6 +1202,7 @@ form.addEventListener('click', e => {
   const b = e.target.closest('[data-pick]'); if (!b) return;
   const c = customers.find(x => x.id === b.dataset.pick);
   if (c) fillFromCustomer(c);
+  form.dataset.custPick = b.dataset.pick || 'new';
   b.closest('.cust-pick').remove();
 });
 async function openCustomers() {
@@ -1254,6 +1258,109 @@ $('#btnCustNewEvent').onclick = () => {
 $('#btnCustomers').onclick = openCustomers;
 $('#btnCustSide').onclick = openCustomers;
 $('#btnCustClose').onclick = () => $('#dlgCustomers').close();
+/* ---------- Arbeitszeiten ---------- */
+const hmMin = t => t ? +t.slice(0, 2) * 60 + +t.slice(3) : 0;
+const workMin = t => t.start && t.end ? Math.max(0, hmMin(t.end) - hmMin(t.start) - (t.pause || 0)) : 0;
+const fmtH = min => (min / 60).toLocaleString('de-AT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' h';
+const nowHm = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+let timesEv = null, timesCur = {}, timesEdit = null;
+async function renderTimesBox(ev) {
+  timesEv = ev;
+  try { timesCur = (await api('GET', `/api/events/${encodeURIComponent(ev.id)}/times`)).times || {}; } catch { timesCur = {}; }
+  if (detailId !== ev.id || !$('#timesBox')) return;
+  drawTimes();
+}
+function drawTimes() {
+  const ev = timesEv, box = $('#timesBox'); if (!box) return;
+  const may = n => me?.role === 'admin' || n === me?.name;
+  const isToday = ev.date === todayIso();
+  const rows = staff(ev).map(n => {
+    const t = timesCur[n];
+    if (timesEdit === n) return `<div class="tm-row edit" data-person="${esc(n)}"><b>${esc(n)}</b>
+      <label>Beginn<input type="time" name="tmStart" value="${esc(t?.start || '')}"></label>
+      <label>Ende<input type="time" name="tmEnd" value="${esc(t?.end || '')}"></label>
+      <label>Pause (Min.)<input type="number" name="tmPause" min="0" max="600" step="5" value="${t?.pause ?? 30}"></label>
+      <span class="tm-btns"><button type="button" class="primary" data-tm="save">Speichern</button><button type="button" data-tm="cancel">Abbrechen</button>${t ? '<button type="button" class="danger" data-tm="clear">Löschen</button>' : ''}</span>
+      <p class="error tm-err" hidden></p></div>`;
+    const txt = t ? `${esc(t.start)} – ${t.end ? esc(t.end) : '<i>läuft</i>'}${t.pause ? `, ${t.pause} Min. Pause` : ''}${t.end ? ` = <b>${fmtH(workMin(t))}</b>` : ''}` : '<span class="muted">noch nicht eingetragen</span>';
+    const quick = may(n) && isToday && n === me?.name
+      ? (!t ? '<button type="button" class="primary" data-tm="go">▶ Jetzt beginnen</button>' : !t.end ? '<button type="button" class="primary" data-tm="stop">■ Jetzt beenden</button>' : '') : '';
+    return `<div class="tm-row" data-person="${esc(n)}"><b>${esc(n)}</b><span class="tm-txt">${txt}</span>
+      <span class="tm-btns">${quick}${may(n) ? '<button type="button" data-tm="edit">Bearbeiten</button>' : ''}</span></div>`;
+  }).join('');
+  const total = Object.entries(timesCur).filter(([n]) => staff(ev).includes(n)).reduce((a, [, t]) => a + workMin(t), 0);
+  box.innerHTML = `<div class="d-title">⏱ Arbeitszeit</div>${rows}${total && me?.role === 'admin' ? `<div class="tm-sum">Zusammen: <b>${fmtH(total)}</b></div>` : ''}`;
+}
+async function saveTime(person, body, row) {
+  try {
+    timesCur = (await api('PUT', `/api/events/${encodeURIComponent(timesEv.id)}/times`, { person, ...body })).times || {};
+    timesEdit = null; drawTimes();
+  } catch (err) {
+    const e = row?.querySelector('.tm-err');
+    if (e) { e.textContent = err.message; e.hidden = false; } else alert(err.message);
+  }
+}
+$('#detailBody').addEventListener('click', e => {
+  const b = e.target.closest('[data-tm]'); if (!b || !timesEv) return;
+  const row = b.closest('[data-person]'), n = row.dataset.person, t = timesCur[n], act = b.dataset.tm;
+  if (act === 'edit') { timesEdit = n; drawTimes(); return; }
+  if (act === 'cancel') { timesEdit = null; drawTimes(); return; }
+  if (act === 'go') return saveTime(n, { start: nowHm(), end: '', pause: 0 });
+  if (act === 'stop') {
+    const end = nowHm();
+    if (hmMin(end) <= hmMin(t.start)) return alert('Das Ende muss nach dem Beginn liegen. Bitte über „Bearbeiten“ eintragen.');
+    const p = prompt('Wie viele Minuten Pause hattest du?', String(t.pause || (hmMin(end) - hmMin(t.start) > 360 ? 30 : 0)));
+    if (p === null) return;
+    return saveTime(n, { start: t.start, end, pause: parseInt(p, 10) || 0 });
+  }
+  if (act === 'clear') { if (confirm(`Arbeitszeit von ${n} löschen?`)) saveTime(n, { start: '', end: '' }, row); return; }
+  if (act === 'save') saveTime(n, { start: row.querySelector('[name=tmStart]').value, end: row.querySelector('[name=tmEnd]').value,
+    pause: parseInt(row.querySelector('[name=tmPause]').value || '0', 10) }, row);
+});
+// Stundenliste pro Monat
+let timesList = [];
+async function openTimes() {
+  $('#dlgSettings').close();
+  const admin = me?.role === 'admin';
+  $('#timesPersonWrap').hidden = !admin;
+  fillSelect($('#timesPerson'), settings.people.map(p => [p, p]), 'Alle Mitarbeiter');
+  if (!$('#timesMonth').value) $('#timesMonth').value = todayIso().slice(0, 7);
+  await loadTimes();
+  $('#dlgTimes').showModal();
+}
+async function loadTimes() {
+  try { timesList = (await api('GET', '/api/times?month=' + encodeURIComponent($('#timesMonth').value))).times || []; }
+  catch (err) { $('#timesBody').innerHTML = `<p class="error">${esc(err.message)}</p>`; return; }
+  drawTimesList();
+}
+function timesRows() {
+  const p = me?.role === 'admin' ? $('#timesPerson').value : '';
+  return timesList.filter(t => !p || t.person === p);
+}
+function drawTimesList() {
+  const rows = timesRows();
+  const by = {};
+  for (const t of rows) (by[t.person] ||= []).push(t);
+  const d = iso => parseDate(iso).toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit' });
+  $('#timesBody').innerHTML = Object.entries(by).map(([person, list]) => `<h4 class="abs-h">${esc(person)} <span class="muted">· ${fmtH(list.reduce((a, t) => a + workMin(t), 0))}</span></h4>
+    <table class="tm-table"><thead><tr><th>Tag</th><th>Termin</th><th>Beginn</th><th>Ende</th><th>Pause</th><th>Stunden</th></tr></thead><tbody>
+    ${list.map(t => `<tr><td>${esc(d(t.date))}</td><td>${esc(typeById(t.type).name)}${t.customer ? ' · ' + esc(t.customer) : ''}${t.deleted ? ' <small class="muted">(gelöscht)</small>' : ''}</td>
+      <td>${esc(t.start)}</td><td>${t.end ? esc(t.end) : '<i>läuft</i>'}</td><td>${t.pause || 0} Min.</td><td>${t.end ? fmtH(workMin(t)) : ''}</td></tr>`).join('')}</tbody></table>`).join('')
+    || '<p class="hint">In diesem Monat sind keine Arbeitszeiten eingetragen.</p>';
+}
+$('#timesMonth').addEventListener('change', loadTimes);
+$('#timesPerson').addEventListener('change', drawTimesList);
+$('#btnTimesCsv').onclick = () => {
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['Mitarbeiter', 'Datum', 'Terminart', 'Kunde', 'Beginn', 'Ende', 'Pause (Min.)', 'Stunden'].map(q).join(';'),
+    ...timesRows().map(t => [t.person, t.date, typeById(t.type).name, t.customer, t.start, t.end, t.pause || 0, t.end ? (workMin(t) / 60).toFixed(2).replace('.', ',') : ''].map(q).join(';'))];
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Stunden-${$('#timesMonth').value}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$('#btnTimes').onclick = openTimes;
+$('#btnTimesSide').onclick = openTimes;
+$('#btnTimesClose').onclick = () => $('#dlgTimes').close();
 /* ---------- Urlaub und Krankenstand ---------- */
 const af = $('#formAbsence');
 async function openAbsences() {

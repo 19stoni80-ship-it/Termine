@@ -573,3 +573,20 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 .cust-pick { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: #fff6e0; border: 1px solid #f0d48a; border-radius: 8px; padding: 6px 8px; margin: -4px 0 8px; }
 .cust-pick small { width: 100%; }
 .cust-pick button { font-size: .85rem; padding: 4px 8px; }
+
+/* Arbeitszeiten */
+.tm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.tm-row:first-of-type { border-top: 0; }
+.tm-row > b { min-width: 80px; }
+.tm-txt { flex: 1; min-width: 160px; }
+.tm-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.tm-btns button { padding: 5px 10px; font-size: .9rem; }
+.tm-row.edit label { flex: 1; min-width: 100px; margin: 0; }
+.tm-row .tm-err { width: 100%; margin: 0; }
+.tm-sum { margin-top: 6px; text-align: right; }
+.muted { color: var(--muted); }
+.times-dialog { width: min(760px, 96vw); }
+.tm-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.tm-table th, .tm-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+.tm-table th { color: var(--muted); font-weight: 500; }
+#timesPersonWrap[hidden] { display: none; }
