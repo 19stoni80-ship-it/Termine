@@ -223,11 +223,6 @@ function render() {
   const list = filtered();
   const v = $('#view');
   renderSidebar();
-  // Hinweis über dem Kalender, solange ein Filter aktiv ist
-  const ftv = $('#filterType').value, fpv = $('#filterPerson').value;
-  const parts = [ftv === '_reserviert' ? 'Nur reservierte' : ftv ? typeById(ftv).name : '', fpv].filter(Boolean);
-  $('#filterBar').hidden = !parts.length;
-  $('#filterText').innerHTML = parts.length ? `Gefiltert: <b>${parts.map(esc).join(' · ')}</b>` : '';
   if (view === 'day') {
     $('#rangeTitle').textContent = fmtLong(cursor);
     v.innerHTML = DESK.matches ? renderDesktopGrid(list) : dayGroupHtml(cursor, list, '');
@@ -1450,14 +1445,11 @@ function renderSidebar() {
   const ft = $('#filterType').value;
   const counts = {};
   events.forEach(e => counts[e.type] = (counts[e.type] || 0) + 1);
-  const x = '<span class="leg-x" aria-hidden="true">✕</span>';
-  $('#legend').innerHTML = `<button class="leg leg-all ${ft ? 'off' : 'on'}" data-type="" aria-pressed="${!ft}"><span class="dot all"></span>Alle Terminarten<span class="cnt">${events.length || ''}</span></button>` +
-    ALL_TYPES.filter(t => !t.deleted || counts[t.id]).map(t => `<button class="leg ${ft === t.id ? 'on' : ''} ${ft && ft !== t.id ? 'off' : ''}" data-type="${esc(t.id)}" aria-pressed="${ft === t.id}"${ft === t.id ? ' title="Nochmal klicken: Filter aufheben"' : ''}>
-    <span class="dot" style="--c:${t.color}"></span>${esc(t.name)}${t.deleted ? ' <small>(gelöscht)</small>' : ''}<span class="cnt">${counts[t.id] || ''}</span>${ft === t.id ? x : ''}</button>`).join('');
+  $('#legend').innerHTML = ALL_TYPES.filter(t => !t.deleted || counts[t.id]).map(t => `<button class="leg ${ft === t.id ? 'on' : ''} ${ft && ft !== t.id ? 'off' : ''}" data-type="${t.id}">
+    <span class="dot" style="--c:${t.color}"></span>${esc(t.name)}${t.deleted ? ' <small>(gelöscht)</small>' : ''}<span class="cnt">${counts[t.id] || ''}</span></button>`).join('');
   const fp = $('#filterPerson').value;
-  $('#peopleLegend').innerHTML = `<button class="leg leg-all ${fp ? 'off' : 'on'}" data-person="" aria-pressed="${!fp}"><span class="avatar all">∗</span>Alle Mitarbeiter</button>` +
-    settings.people.map(p => `<button class="leg ${fp === p ? 'on' : ''} ${fp && fp !== p ? 'off' : ''}" data-person="${esc(p)}" aria-pressed="${fp === p}"${fp === p ? ' title="Nochmal klicken: Filter aufheben"' : ''}>
-    <span class="avatar">${esc(p.slice(0, 1).toUpperCase())}</span>${esc(p)}${fp === p ? x : ''}</button>`).join('');
+  $('#peopleLegend').innerHTML = settings.people.map(p => `<button class="leg ${fp === p ? 'on' : ''} ${fp && fp !== p ? 'off' : ''}" data-person="${esc(p)}">
+    <span class="avatar">${esc(p.slice(0, 1).toUpperCase())}</span>${esc(p)}</button>`).join('');
 }
 
 $('#sidebar').addEventListener('click', e => {
@@ -1469,7 +1461,6 @@ $('#sidebar').addEventListener('click', e => {
   if (pe) { const f = $('#filterPerson'); f.value = f.value === pe.dataset.person ? '' : pe.dataset.person; return render(); }
 });
 $('#btnAddSide').onclick = () => openForm(null);
-$('#btnFilterClear').onclick = () => { $('#filterType').value = ''; $('#filterPerson').value = ''; render(); };
 DESK.addEventListener('change', () => render());
 
 /* ---------- Ereignisse ---------- */
