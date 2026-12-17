@@ -88,6 +88,12 @@ function buildTypes() {
   TYPES = ALL_TYPES.filter(t => !t.deleted);
 }
 const typeById = id => ALL_TYPES.find(t => t.id === id) || OTHER;
+// Abwesenheiten: Mitarbeiter sehen bei anderen nur „abwesend“
+const ABS_KIND = { urlaub: ['🌴', 'Urlaub'], krank: ['🤒', 'Krankenstand'], sonstiges: ['📌', 'Abwesend'], abwesend: ['📌', 'Abwesend'] };
+const absKind = a => ABS_KIND[a.kind] || ABS_KIND.abwesend;
+const absOn = iso => absences.filter(a => a.from <= iso && a.to >= iso).sort((a, b) => a.person.localeCompare(b.person));
+const absOf = (person, iso) => absences.find(a => a.person === person && a.from <= iso && a.to >= iso);
+const absLabel = a => `${absKind(a)[0]} ${a.person} (${absKind(a)[1]})`;
 const ALL_FIELDS = Object.keys(FIELDS);
 const mapUrl = a => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
 const routeUrl = (a, b) => `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(a)}&destination=${encodeURIComponent(b)}`;
@@ -117,6 +123,7 @@ const store = {
 };
 const cache = store.get('cache', {});
 let events = cache.events || [];
+let absences = cache.absences || [];
 typeCfg = cache.typeCfg || {}; buildTypes();
 let settings = Object.assign({
   people: cache.people || [],
@@ -141,9 +148,10 @@ async function api(method, url, body, raw, extra = {}) {
   if (!r.ok) throw Object.assign(new Error(data?.error || `Fehler ${r.status}`), { status: r.status });
   return data;
 }
-const cacheData = () => store.set('cache', { events, people: settings.people, typeCfg });
+const cacheData = () => store.set('cache', { events, people: settings.people, typeCfg, absences });
 async function loadAll() {
-  const [u, e, ty] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/events'), api('GET', '/api/types').catch(() => null)]);
+  const [u, e, ty, ab] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/events'), api('GET', '/api/types').catch(() => null), api('GET', '/api/absences').catch(() => null)]);
+  if (ab) absences = ab.absences || [];
   if (ty) { typeCfg = { items: ty.items || {} }; buildTypes(); }
   if (me?.role === 'admin') api('GET', '/api/retention').then(r => { retentionLive = r.live; }).catch(() => {});
   users = u.users;
@@ -212,8 +220,10 @@ function eventHtml(ev) {
 function dayGroupHtml(d, list, heading) {
   const iso = isoDate(d);
   const evs = eventsOn(iso, list);
+  const abs = absOn(iso);
   return `<section class="day-group">
     ${heading ? `<h4 class="${iso === todayIso() ? 'today' : ''}">${esc(heading)}</h4>` : ''}
+    ${abs.length ? `<div class="abs-line">${abs.map(a => esc(absLabel(a))).join(' · ')}</div>` : ''}
     ${evs.length ? evs.map(eventHtml).join('') : '<div class="empty">Keine Termine</div>'}
   </section>`;
 }
@@ -241,12 +251,13 @@ function render() {
       if (i >= 35 && d.getMonth() !== cursor.getMonth()) break;
       const evs = eventsOn(iso, list);
       const max = DESK.matches ? 4 : 3;
+      const abs = absOn(iso);
       const chips = evs.slice(0, max).map(ev => {
         const t = typeById(ev.type);
         return `<span class="chip${resCls(ev)}" style="--c:${t.color}">${isReserved(ev) ? '? ' : ''}${esc(ev.start)} ${esc(eventTitle(ev))}</span>`;
       }).join('');
       html += `<button class="cell ${d.getMonth() !== cursor.getMonth() ? 'other' : ''} ${iso === todayIso() ? 'today' : ''}" data-date="${iso}">
-        <span class="num">${d.getDate()}</span>${chips}${evs.length > max ? `<div class="more">+${evs.length - max} weitere</div>` : ''}</button>`;
+        <span class="num">${d.getDate()}</span>${abs.length ? `<span class="abs-chip" title="${esc(abs.map(absLabel).join(', '))}">${esc(abs.map(a => absKind(a)[0] + ' ' + a.person).join(', '))}</span>` : ''}${chips}${evs.length > max ? `<div class="more">+${evs.length - max} weitere</div>` : ''}</button>`;
     }
     v.innerHTML = `<div class="month">${html}</div>`;
   }
@@ -285,6 +296,17 @@ function renderStaff(selected) {
   $('#staffBox').innerHTML = names.map(n => `<label class="staff-chip"><input type="checkbox" value="${esc(n)}" ${selected.includes(n) ? 'checked' : ''}><span>${esc(n)}</span></label>`).join('')
     || '<span class="hint">Bitte zuerst unter ⚙︎ Einstellungen Mitarbeiter eintragen.</span>';
 }
+// Abwesende Mitarbeiter am gewählten Tag im Formular kennzeichnen
+function markAbsentStaff() {
+  const iso = form.date.value;
+  for (const l of document.querySelectorAll('#staffBox .staff-chip')) {
+    const a = iso && absOf(l.querySelector('input').value, iso);
+    l.classList.toggle('absent', !!a);
+    l.title = a ? absLabel(a) : '';
+    l.querySelector('.abs-mark')?.remove();
+    if (a) l.querySelector('span').insertAdjacentHTML('beforeend', `<small class="abs-mark"> ${esc(absKind(a)[0])}</small>`);
+  }
+}
 const checkedStaff = () => [...document.querySelectorAll('#staffBox input:checked')].map(i => i.value);
 $('#staffBox').addEventListener('change', () => $('#staffBox').classList.remove('invalid'));
 function openForm(ev, preset = {}) {
@@ -302,6 +324,7 @@ function openForm(ev, preset = {}) {
   form.status.value = base.status || '';
   $('#formEvent .status-field').hidden = me?.role !== 'admin'; // Reserviert/Fix nur für Admins
   renderStaff(ev ? staff(ev) : base.people);
+  markAbsentStaff();
   form.querySelector('.extra').innerHTML = '';
   extraCache = {};
   updateExtraFields();
@@ -340,6 +363,8 @@ form.addEventListener('submit', async e => {
   e.preventDefault();
   if (videoUp) { $('#formError').textContent = 'Das Video wird noch hochgeladen. Bitte warten, bis der Balken fertig ist.'; $('#formError').hidden = false; return; }
   if (!validate()) return;
+  const away = checkedStaff().map(n => absOf(n, form.date.value)).filter(Boolean);
+  if (away.length && !confirm(`${away.map(absLabel).join(', ')} ist an diesem Tag nicht da. Trotzdem so speichern?`)) return;
   const t = typeById(form.type.value);
   const data = {};
   for (const k of ['type', 'date', 'start', 'end', 'note']) data[k] = form[k].value.trim();
@@ -374,6 +399,7 @@ form.addEventListener('submit', async e => {
   cursor = parseDate(data.date);
   render();
 });
+form.date.addEventListener('change', markAbsentStaff);
 form.type.addEventListener('change', () => { updateExtraFields(); renderFormPhotos(); renderFormVideos(); });
 // Neuer Termin abgebrochen: dabei aufgenommene Fotos wieder entfernen
 // Schließen während eines Uploads: nachfragen, dann Upload abbrechen und Reste löschen
@@ -1042,6 +1068,8 @@ async function openSettings() {
   $('#meInfo').innerHTML = me ? `<b>${esc(me.name)}</b> <span class="role-pill">${me.role === 'admin' ? 'Admin' : 'Mitarbeiter'}</span><br><small>${me.role === 'admin' ? 'Du siehst alle Termine.' : 'Du siehst die Termine, bei denen du eingeteilt bist.'}</small>` : '';
   $('#meAvatar').textContent = (me?.name || '?').trim().charAt(0).toUpperCase();
   for (const el of document.querySelectorAll('#dlgSettings [data-admin]')) el.hidden = me?.role !== 'admin';
+  $('#absPaneHint').textContent = me?.role === 'admin' ? 'Urlaub, Krankenstand und andere Abwesenheiten aller Mitarbeiter eintragen. Die App zeigt sie im Kalender und warnt beim Einteilen.'
+    : 'Trag hier deinen Urlaub ein. Die anderen sehen nur, dass du an diesen Tagen nicht da bist.';
   retentionReady = renderRetention();
   invoiceCfgReady = renderInvoiceCfg();
   $('#btnExport').hidden = me?.role !== 'admin';
@@ -1124,6 +1152,55 @@ $('#btnExport').onclick = () => {
 };
 
 /* ---------- Mitarbeiter verwalten (Admins) ---------- */
+/* ---------- Urlaub und Krankenstand ---------- */
+const af = $('#formAbsence');
+async function openAbsences() {
+  $('#dlgSettings').close();
+  const admin = me?.role === 'admin';
+  $('#absPersonWrap').hidden = !admin;
+  fillSelect(af.person, settings.people.map(p => [p, p]));
+  af.person.value = settings.me || settings.people[0] || '';
+  af.from.value = af.to.value = isoDate(cursor); af.kind.value = 'urlaub'; af.note.value = '';
+  $('#absError').hidden = true;
+  try { absences = (await api('GET', '/api/absences')).absences; cacheData(); } catch {}
+  renderAbsences();
+  $('#dlgAbsences').showModal();
+}
+function renderAbsences() {
+  const from = isoDate(addDays(new Date(), -30));
+  const list = absences.filter(a => a.to >= from).sort((a, b) => a.from.localeCompare(b.from) || a.person.localeCompare(b.person));
+  const d = iso => parseDate(iso).toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+  const today = todayIso();
+  $('#absList').innerHTML = list.map(a => `<div class="abs-item${a.to < today ? ' past' : ''}">
+    <span class="abs-ico">${esc(absKind(a)[0])}</span>
+    <span class="abs-txt"><b>${esc(a.person)}</b> · ${esc(absKind(a)[1])}<br><small>${esc(a.from === a.to ? d(a.from) : `${d(a.from)} bis ${d(a.to)}`)}${a.note ? ' · ' + esc(a.note) : ''}</small></span>
+    ${me?.role === 'admin' || a.person === me?.name ? `<button type="button" class="danger" data-del="${esc(a.id)}">Löschen</button>` : ''}
+  </div>`).join('') || '<p class="hint">Keine Abwesenheiten eingetragen.</p>';
+}
+af.from.addEventListener('change', () => { if (!af.to.value || af.to.value < af.from.value) af.to.value = af.from.value; });
+af.addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = af.querySelector('button[type=submit]'); btn.disabled = true;
+  try {
+    const r = await api('POST', '/api/absences', { person: af.person.value, from: af.from.value, to: af.to.value, kind: af.kind.value, note: af.note.value.trim() });
+    absences.push(r.absence); cacheData(); renderAbsences(); render();
+    af.note.value = ''; $('#absError').hidden = true;
+    // eingeteilte Termine in diesem Zeitraum melden
+    const clash = events.filter(ev => ev.date >= r.absence.from && ev.date <= r.absence.to && staff(ev).includes(r.absence.person));
+    if (clash.length) alert(`Achtung: ${r.absence.person} ist in diesem Zeitraum bei ${clash.length} ${clash.length === 1 ? 'Termin' : 'Terminen'} eingeteilt:\n\n` +
+      clash.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 10).map(ev => `${fmtDay(ev)} ${ev.start} ${typeById(ev.type).name}: ${eventTitle(ev)}`).join('\n'));
+  } catch (err) { $('#absError').textContent = err.message; $('#absError').hidden = false; }
+  finally { btn.disabled = false; }
+});
+$('#absList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  if (!confirm('Diese Abwesenheit löschen?')) return;
+  try { await api('DELETE', '/api/absences/' + encodeURIComponent(b.dataset.del)); absences = absences.filter(a => a.id !== b.dataset.del); cacheData(); renderAbsences(); render(); }
+  catch (err) { $('#absError').textContent = err.message; $('#absError').hidden = false; }
+});
+$('#btnAbsences').onclick = openAbsences;
+$('#btnAbsSide').onclick = openAbsences;
+$('#btnAbsClose').onclick = () => $('#dlgAbsences').close();
 /* ---------- Terminarten verwalten (nur Admins) ---------- */
 let typeCounts = {}, typeEditId = null;
 const tf = $('#formType');
@@ -1395,7 +1472,7 @@ function timeGridHtml(columns, list) {
     }).join('');
     const nowLine = c.today && nowMin >= H_START * 60 && nowMin <= H_END * 60
       ? `<div class="tg-now" style="top:${(nowMin - H_START * 60) / 60 * H_PX}px"></div>` : '';
-    return `<div class="tg-col ${c.today ? 'today' : ''}" data-date="${c.date}" data-person="${esc(c.person || '')}" style="height:${height}px">${evs}${nowLine}</div>`;
+    return `<div class="tg-col ${c.today ? 'today' : ''}${c.absent ? ' absent' : ''}" data-date="${c.date}" data-person="${esc(c.person || '')}" style="height:${height}px">${evs}${nowLine}</div>`;
   }).join('');
   const axis = hours.map(h => `<div class="tg-hour" style="height:${H_PX}px">${pad(h)}:00</div>`).join('');
   return `<div class="tg" style="--cols:${columns.length};--hpx:${H_PX}px">
@@ -1409,7 +1486,7 @@ function renderDesktopGrid(list) {
     const iso = isoDate(cursor);
     const p = $('#filterPerson').value;
     const people = p ? [p] : settings.people;
-    const cols = people.map(person => ({ label: esc(person), date: iso, person, today: iso === todayIso(),
+    const cols = people.map(person => ({ label: esc(person) + (absOf(person, iso) ? `<small class="abs-tag">${esc(absKind(absOf(person, iso)).join(' '))}</small>` : ''), absent: !!absOf(person, iso), date: iso, person, today: iso === todayIso(),
       match: e => e.date === iso && staff(e).includes(person) }));
     const others = list.filter(e => e.date === iso && !staff(e).some(x => people.includes(x)));
     if (others.length) cols.push({ label: 'Andere', date: iso, today: iso === todayIso(), showPerson: true,
@@ -1419,7 +1496,9 @@ function renderDesktopGrid(list) {
   const s = startOfWeek(cursor);
   const cols = [...Array(7)].map((_, i) => {
     const d = addDays(s, i), iso = isoDate(d);
-    return { label: `${d.toLocaleDateString('de-AT', { weekday: 'short' })} <b>${d.getDate()}.${d.getMonth() + 1}.</b>`,
+    const abs = absOn(iso);
+    return { label: `${d.toLocaleDateString('de-AT', { weekday: 'short' })} <b>${d.getDate()}.${d.getMonth() + 1}.</b>` +
+      (abs.length ? `<small class="abs-tag" title="${esc(abs.map(absLabel).join(', '))}">${esc(abs.map(a => absKind(a)[0] + ' ' + a.person).join(', '))}</small>` : ''),
       date: iso, today: iso === todayIso(), showPerson: true, match: e => e.date === iso };
   });
   return timeGridHtml(cols, list);

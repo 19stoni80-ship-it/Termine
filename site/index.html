@@ -41,6 +41,7 @@
     <div id="legend"></div>
     <h4>Mitarbeiter</h4>
     <div id="peopleLegend"></div>
+    <button type="button" id="btnAbsSide" class="abs-side">🌴 Urlaub und Krankenstand</button>
   </aside>
   <main>
     <h2 id="rangeTitle"></h2>
@@ -195,6 +196,7 @@
         <button type="button" data-pane="paneRates" data-admin><span>💶</span> Kalkulation</button>
         <button type="button" data-pane="invoiceCfgBox" data-admin><span>🧾</span> Rechnungen</button>
         <button type="button" data-pane="retentionBox" data-admin><span>🖼️</span> Fotos und Videos</button>
+        <button type="button" data-pane="paneAbsence"><span>🌴</span> Urlaub und Krankenstand</button>
         <button type="button" data-pane="paneRemind"><span>🔔</span> Erinnerungen</button>
         <button type="button" data-pane="backupCard"><span>💾</span> Sicherung</button>
       </nav>
@@ -259,6 +261,12 @@
           <p id="retentionInfo"></p>
           <p class="hint">Videos 3 Monate, Fotos 12 Monate nach dem Hochladen, frühestens nach dem Einsatztag. Solange ein Folgetermin reserviert ist, bleibt alles. Besichtigungen ohne Auftrag: 30 Tage nach der Besichtigung, oder sofort mit dem Knopf „Kein Auftrag“.</p>
           <button type="button" id="btnRetention"></button>
+        </section>
+
+        <section class="set-card" id="paneAbsence">
+          <h4 class="set-title"><span class="set-ico">🌴</span> Urlaub und Krankenstand</h4>
+          <p class="hint" id="absPaneHint"></p>
+          <button type="button" id="btnAbsences" class="primary">Abwesenheiten ansehen und eintragen</button>
         </section>
 
         <section class="set-card" id="paneRemind">
@@ -478,6 +486,26 @@
 </dialog>
 
 <!-- Mitarbeiter verwalten -->
+<dialog id="dlgAbsences" class="abs-dialog">
+  <h3>Urlaub und Krankenstand</h3>
+  <form id="formAbsence" class="abs-form">
+    <label id="absPersonWrap">Mitarbeiter<select name="person"></select></label>
+    <div class="abs-row">
+      <label>Von<input type="date" name="from" required></label>
+      <label>Bis<input type="date" name="to" required></label>
+    </div>
+    <div class="abs-row">
+      <label>Art<select name="kind"><option value="urlaub">🌴 Urlaub</option><option value="krank">🤒 Krankenstand</option><option value="sonstiges">📌 Sonstiges</option></select></label>
+      <label class="grow">Bemerkung (freiwillig)<input name="note" maxlength="200" autocomplete="off"></label>
+    </div>
+    <p id="absError" class="error" hidden></p>
+    <div class="actions"><span class="spacer"></span><button type="submit" class="primary">Eintragen</button></div>
+  </form>
+  <h4 class="abs-h">Aktuell und geplant</h4>
+  <div id="absList" class="abs-list"></div>
+  <div class="actions"><span class="spacer"></span><button type="button" id="btnAbsClose">Schließen</button></div>
+</dialog>
+
 <dialog id="dlgTypes" class="types-dialog">
   <h3>Terminarten verwalten</h3>
   <button type="button" id="btnTypeNew" class="primary type-new">+ Neue Terminart</button>

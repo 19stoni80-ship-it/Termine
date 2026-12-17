@@ -21,7 +21,7 @@ fs.mkdirSync(VIDEO_DIR, { recursive: true });
 fs.mkdirSync(INVOICE_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} } };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -452,6 +452,34 @@ async function handle(req, res) {
      Ausgestellte Rechnungen werden nie geändert oder gelöscht, auch nicht mit dem Termin. */
   /* Terminarten: alle lesen, nur Admins ändern. Eingebaute Arten werden nur überlagert (Name, Farbe, Reihenfolge,
      gelöscht, Felder), eigene Arten bekommen eine feste id, die nie wieder vergeben wird. Löschen ist nur ein Kennzeichen. */
+  /* Abwesenheiten (Urlaub, Krankenstand): alle sehen, wer wann fehlt; die Art (z. B. krank) sehen nur Admins und die Person selbst.
+     Mitarbeiter tragen nur sich selbst ein, Admins alle. */
+  if (p === '/api/absences' || p.startsWith('/api/absences/')) {
+    if (!db.absences || typeof db.absences !== 'object') db.absences = {};
+    const mine = a => a.person === me.name;
+    const view = a => isAdmin || mine(a) ? a : { id: a.id, person: a.person, from: a.from, to: a.to, kind: 'abwesend' };
+    if (p === '/api/absences' && m === 'GET') return send(res, 200, { absences: Object.values(db.absences).map(view) });
+    if (p === '/api/absences' && m === 'POST') {
+      const b = await readJson(req);
+      const person = isAdmin ? String(b.person || '').trim() : me.name;
+      if (!db.users.some(u => u.name === person)) fail(400, 'Bitte einen Mitarbeiter wählen.');
+      const iso = /^\d{4}-\d{2}-\d{2}$/;
+      if (!iso.test(b.from || '') || !iso.test(b.to || '') || isNaN(Date.parse(b.from)) || isNaN(Date.parse(b.to))) fail(400, 'Bitte Von und Bis eintragen.');
+      if (b.to < b.from) fail(400, '„Bis“ darf nicht vor „Von“ liegen.');
+      if ((Date.parse(b.to) - Date.parse(b.from)) / 864e5 > 366) fail(400, 'Höchstens ein Jahr auf einmal.');
+      const kind = ['urlaub', 'krank', 'sonstiges'].includes(b.kind) ? b.kind : fail(400, 'Bitte die Art wählen.');
+      const a = { id: newId(), person, from: b.from, to: b.to, kind, note: String(b.note || '').slice(0, 200), by: me.name, created: now() };
+      db.absences[a.id] = a; save();
+      return send(res, 201, { absence: a });
+    }
+    const id = decodeURIComponent(p.slice('/api/absences/'.length));
+    if (m === 'DELETE' && Object.hasOwn(db.absences, id)) {
+      if (!isAdmin && !mine(db.absences[id])) fail(403, 'Du kannst nur deine eigenen Abwesenheiten löschen.');
+      delete db.absences[id]; save();
+      return send(res, 200, {});
+    }
+    fail(404, 'Nicht gefunden');
+  }
   if (p === '/api/types' || p.startsWith('/api/types/')) {
     const cfg = typesCfg();
     const out = () => ({ items: cfg.items, counts: isAdmin ? typeCounts() : undefined });
