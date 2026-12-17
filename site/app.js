@@ -91,8 +91,12 @@ const typeById = id => ALL_TYPES.find(t => t.id === id) || OTHER;
 // Abwesenheiten: Mitarbeiter sehen bei anderen nur „abwesend“
 const ABS_KIND = { urlaub: ['🌴', 'Urlaub'], krank: ['🤒', 'Krankenstand'], sonstiges: ['📌', 'Abwesend'], abwesend: ['📌', 'Abwesend'] };
 const absKind = a => ABS_KIND[a.kind] || ABS_KIND.abwesend;
-const absOn = iso => absences.filter(a => a.from <= iso && a.to >= iso).sort((a, b) => a.person.localeCompare(b.person));
-const absOf = (person, iso) => absences.find(a => a.person === person && a.from <= iso && a.to >= iso);
+// gesperrte/gelöschte Mitarbeiter nicht anzeigen; mehrere Einträge am selben Tag: Krankenstand vor Urlaub vor Sonstigem
+const ABS_RANK = { krank: 0, urlaub: 1, sonstiges: 2, abwesend: 3 };
+const absActive = () => absences.filter(a => typeof a.from === 'string' && typeof a.to === 'string' && typeof a.person === 'string' && settings.people.includes(a.person));
+const absOf = (person, iso) => absActive().filter(a => a.person === person && a.from <= iso && a.to >= iso).sort((a, b) => (ABS_RANK[a.kind] ?? 9) - (ABS_RANK[b.kind] ?? 9))[0];
+const absOn = iso => [...new Set(absActive().filter(a => a.from <= iso && a.to >= iso).map(a => a.person))].sort((a, b) => a.localeCompare(b)).map(p => absOf(p, iso));
+const isAre = list => list.length > 1 ? 'sind' : 'ist';
 const absLabel = a => `${absKind(a)[0]} ${a.person} (${absKind(a)[1]})`;
 const ALL_FIELDS = Object.keys(FIELDS);
 const mapUrl = a => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
@@ -367,7 +371,7 @@ form.addEventListener('submit', async e => {
   if (videoUp) { $('#formError').textContent = 'Das Video wird noch hochgeladen. Bitte warten, bis der Balken fertig ist.'; $('#formError').hidden = false; return; }
   if (!validate()) return;
   const away = checkedStaff().map(n => absOf(n, form.date.value)).filter(Boolean);
-  if (away.length && !confirm(`${away.map(absLabel).join(', ')} ist an diesem Tag nicht da. Trotzdem so speichern?`)) return;
+  if (away.length && !confirm(`${away.map(absLabel).join(', ')} ${isAre(away)} an diesem Tag nicht da. Trotzdem so speichern?`)) return;
   const t = typeById(form.type.value);
   const data = {};
   for (const k of ['type', 'date', 'start', 'end', 'note']) data[k] = form[k].value.trim();
@@ -974,10 +978,17 @@ function copyDates() {
   }
   return out;
 }
+// Wer fehlt an den Tagen, auf die kopiert wird?
+function copyAbsences(list) {
+  const src = events.find(x => x.id === detailId); if (!src) return [];
+  return list.flatMap(d => staff(src).map(n => absOf(n, d)).filter(Boolean).map(a => `${fmtDay({ date: d })}: ${absLabel(a)}`));
+}
 function updateCopyPreview() {
   const list = copyDates();
-  $('#copyPreview').textContent = list.length
-    ? `${list.length} ${list.length === 1 ? 'neuer Termin' : 'neue Termine'}: ` + list.map(d => fmtDay({ date: d })).join(', ')
+  const away = copyAbsences(list);
+  $('#copyPreview').innerHTML = list.length
+    ? esc(`${list.length} ${list.length === 1 ? 'neuer Termin' : 'neue Termine'}: ` + list.map(d => fmtDay({ date: d })).join(', ')) +
+      (away.length ? `<div class="abs-line">Nicht da: ${esc(away.join(' · '))}</div>` : '')
     : 'Keine Tage ausgewählt.';
   $('#btnCopyGo').disabled = !list.length;
 }
@@ -1003,6 +1014,8 @@ copyForm.addEventListener('submit', async e => {
   e.preventDefault();
   const src = events.find(x => x.id === detailId); const list = copyDates();
   if (!src || !list.length) return;
+  const away = copyAbsences(list);
+  if (away.length && !confirm(`An diesen Tagen ist jemand aus dem Team nicht da:\n\n${away.join('\n')}\n\nTrotzdem alle Tage so anlegen?`)) return;
   const root = src.series || src.id;
   const btn = $('#btnCopyGo'); btn.disabled = true;
   try {
@@ -1125,7 +1138,7 @@ sForm.addEventListener('submit', () => {
 $('#btnSettingsCancel').onclick = () => $('#dlgSettings').close();
 $('#btnLogout').onclick = async () => {
   try { await api('POST', '/api/logout', {}); } catch {}
-  me = null; events = []; store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
+  me = null; events = []; absences = []; store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
 };
 $('#btnChangePw').onclick = () => { $('#dlgSettings').close(); showLogin('change'); };
 
@@ -1242,7 +1255,7 @@ async function openAbsences() {
 }
 function renderAbsences() {
   const from = isoDate(addDays(new Date(), -30));
-  const list = absences.filter(a => a.to >= from).sort((a, b) => a.from.localeCompare(b.from) || a.person.localeCompare(b.person));
+  const list = absences.filter(a => typeof a.to === 'string' && typeof a.from === 'string' && a.to >= from).sort((a, b) => a.from.localeCompare(b.from) || a.person.localeCompare(b.person));
   const d = iso => parseDate(iso).toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
   const today = todayIso();
   $('#absList').innerHTML = list.map(a => `<div class="abs-item${a.to < today ? ' past' : ''}">
