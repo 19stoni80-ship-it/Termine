@@ -1140,7 +1140,7 @@ sForm.addEventListener('submit', () => {
 $('#btnSettingsCancel').onclick = () => $('#dlgSettings').close();
 $('#btnLogout').onclick = async () => {
   try { await api('POST', '/api/logout', {}); } catch {}
-  me = null; events = []; absences = []; customers = []; $('#custList').innerHTML = ''; $('#btnCustSide').hidden = true; store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
+  me = null; events = []; absences = []; customers = []; $('#custList').innerHTML = ''; timesList = []; $('#timesBody').innerHTML = ''; $('#btnCustSide').hidden = true; store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
 };
 $('#btnChangePw').onclick = () => { $('#dlgSettings').close(); showLogin('change'); };
 
@@ -1265,8 +1265,14 @@ const fmtH = min => (min / 60).toLocaleString('de-AT', { minimumFractionDigits: 
 const nowHm = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 let timesEv = null, timesCur = {}, timesEdit = null;
 async function renderTimesBox(ev) {
+  if (timesEv?.id !== ev.id) timesEdit = null;
   timesEv = ev;
-  try { timesCur = (await api('GET', `/api/events/${encodeURIComponent(ev.id)}/times`)).times || {}; } catch { timesCur = {}; }
+  try { timesCur = (await api('GET', `/api/events/${encodeURIComponent(ev.id)}/times`)).times || {}; }
+  catch (err) {
+    // ohne geladene Zeiten keine Knöpfe, sonst könnte man einen vorhandenen Beginn überschreiben
+    if (detailId === ev.id && $('#timesBox')) $('#timesBox').innerHTML = `<div class="d-title">⏱ Arbeitszeit</div><p class="error">Arbeitszeiten konnten nicht geladen werden: ${esc(err.message)}</p>`;
+    return;
+  }
   if (detailId !== ev.id || !$('#timesBox')) return;
   drawTimes();
 }
@@ -1274,8 +1280,11 @@ function drawTimes() {
   const ev = timesEv, box = $('#timesBox'); if (!box) return;
   const may = n => me?.role === 'admin' || n === me?.name;
   const isToday = ev.date === todayIso();
-  const rows = staff(ev).map(n => {
-    const t = timesCur[n];
+  // auch Personen mit Zeiten, die nicht mehr eingeteilt sind (Admins können sie ändern)
+  const names = [...staff(ev), ...Object.keys(timesCur).filter(n => !staff(ev).includes(n))];
+  const rows = names.map(n => {
+    const t = timesCur[n], gone = !staff(ev).includes(n);
+    if (gone && me?.role !== 'admin' && n !== me?.name) return '';
     if (timesEdit === n) return `<div class="tm-row edit" data-person="${esc(n)}"><b>${esc(n)}</b>
       <label>Beginn<input type="time" name="tmStart" value="${esc(t?.start || '')}"></label>
       <label>Ende<input type="time" name="tmEnd" value="${esc(t?.end || '')}"></label>
@@ -1283,12 +1292,13 @@ function drawTimes() {
       <span class="tm-btns"><button type="button" class="primary" data-tm="save">Speichern</button><button type="button" data-tm="cancel">Abbrechen</button>${t ? '<button type="button" class="danger" data-tm="clear">Löschen</button>' : ''}</span>
       <p class="error tm-err" hidden></p></div>`;
     const txt = t ? `${esc(t.start)} – ${t.end ? esc(t.end) : '<i>läuft</i>'}${t.pause ? `, ${t.pause} Min. Pause` : ''}${t.end ? ` = <b>${fmtH(workMin(t))}</b>` : ''}` : '<span class="muted">noch nicht eingetragen</span>';
-    const quick = may(n) && isToday && n === me?.name
+    const quick = !gone && may(n) && isToday && n === me?.name
       ? (!t ? '<button type="button" class="primary" data-tm="go">▶ Jetzt beginnen</button>' : !t.end ? '<button type="button" class="primary" data-tm="stop">■ Jetzt beenden</button>' : '') : '';
-    return `<div class="tm-row" data-person="${esc(n)}"><b>${esc(n)}</b><span class="tm-txt">${txt}</span>
-      <span class="tm-btns">${quick}${may(n) ? '<button type="button" data-tm="edit">Bearbeiten</button>' : ''}</span></div>`;
+    const canEdit = gone ? me?.role === 'admin' : may(n);
+    return `<div class="tm-row" data-person="${esc(n)}"><b>${esc(n)}${gone ? '<br><small class="muted">nicht mehr eingeteilt</small>' : ''}</b><span class="tm-txt">${txt}</span>
+      <span class="tm-btns">${quick}${canEdit ? '<button type="button" data-tm="edit">Bearbeiten</button>' : ''}</span></div>`;
   }).join('');
-  const total = Object.entries(timesCur).filter(([n]) => staff(ev).includes(n)).reduce((a, [, t]) => a + workMin(t), 0);
+  const total = Object.values(timesCur).reduce((a, t) => a + workMin(t), 0);
   box.innerHTML = `<div class="d-title">⏱ Arbeitszeit</div>${rows}${total && me?.role === 'admin' ? `<div class="tm-sum">Zusammen: <b>${fmtH(total)}</b></div>` : ''}`;
 }
 async function saveTime(person, body, row) {
@@ -1305,13 +1315,17 @@ $('#detailBody').addEventListener('click', e => {
   const row = b.closest('[data-person]'), n = row.dataset.person, t = timesCur[n], act = b.dataset.tm;
   if (act === 'edit') { timesEdit = n; drawTimes(); return; }
   if (act === 'cancel') { timesEdit = null; drawTimes(); return; }
-  if (act === 'go') return saveTime(n, { start: nowHm(), end: '', pause: 0 });
+  if (act === 'go') return saveTime(n, { start: nowHm(), end: '', pause: 0, onlyNew: true });
   if (act === 'stop') {
     const end = nowHm();
     if (hmMin(end) <= hmMin(t.start)) return alert('Das Ende muss nach dem Beginn liegen. Bitte über „Bearbeiten“ eintragen.');
-    const p = prompt('Wie viele Minuten Pause hattest du?', String(t.pause || (hmMin(end) - hmMin(t.start) > 360 ? 30 : 0)));
-    if (p === null) return;
-    return saveTime(n, { start: t.start, end, pause: parseInt(p, 10) || 0 });
+    let p = String(t.pause || (hmMin(end) - hmMin(t.start) > 360 ? 30 : 0)), msg = 'Wie viele Minuten Pause hattest du? (nur die Zahl, z. B. 30)';
+    for (;;) {
+      p = prompt(msg, p); if (p === null) return;
+      if (/^\s*\d{1,3}\s*$/.test(p)) break;
+      msg = 'Bitte nur eine Zahl in Minuten eintragen, z. B. 30 für eine halbe Stunde.';
+    }
+    return saveTime(n, { start: t.start, end, pause: parseInt(p, 10) });
   }
   if (act === 'clear') { if (confirm(`Arbeitszeit von ${n} löschen?`)) saveTime(n, { start: '', end: '' }, row); return; }
   if (act === 'save') saveTime(n, { start: row.querySelector('[name=tmStart]').value, end: row.querySelector('[name=tmEnd]').value,
@@ -1345,13 +1359,32 @@ function drawTimesList() {
   $('#timesBody').innerHTML = Object.entries(by).map(([person, list]) => `<h4 class="abs-h">${esc(person)} <span class="muted">· ${fmtH(list.reduce((a, t) => a + workMin(t), 0))}</span></h4>
     <table class="tm-table"><thead><tr><th>Tag</th><th>Termin</th><th>Beginn</th><th>Ende</th><th>Pause</th><th>Stunden</th></tr></thead><tbody>
     ${list.map(t => `<tr><td>${esc(d(t.date))}</td><td>${esc(typeById(t.type).name)}${t.customer ? ' · ' + esc(t.customer) : ''}${t.deleted ? ' <small class="muted">(gelöscht)</small>' : ''}</td>
-      <td>${esc(t.start)}</td><td>${t.end ? esc(t.end) : '<i>läuft</i>'}</td><td>${t.pause || 0} Min.</td><td>${t.end ? fmtH(workMin(t)) : ''}</td></tr>`).join('')}</tbody></table>`).join('')
+      <td>${esc(t.start)}</td><td>${t.end ? esc(t.end) : '<i>läuft</i>'}</td><td>${t.pause || 0} Min.</td><td>${t.end ? fmtH(workMin(t)) : ''}</td>
+      ${me?.role === 'admin' ? `<td class="tm-act"><button type="button" data-tl="edit" data-eid="${esc(t.eventId)}" data-person="${esc(t.person)}" title="Ändern">✎</button><button type="button" class="danger" data-tl="del" data-eid="${esc(t.eventId)}" data-person="${esc(t.person)}" title="Löschen">✕</button></td>` : ''}</tr>`).join('')}</tbody></table>`).join('')
     || '<p class="hint">In diesem Monat sind keine Arbeitszeiten eingetragen.</p>';
 }
+// Admins: Einträge direkt in der Liste ändern oder löschen (auch bei gelöschten Terminen oder ausgeteilten Personen)
+$('#timesBody').addEventListener('click', async e => {
+  const b = e.target.closest('[data-tl]'); if (!b) return;
+  const t = timesList.find(x => x.eventId === b.dataset.eid && x.person === b.dataset.person); if (!t) return;
+  let body;
+  if (b.dataset.tl === 'del') { if (!confirm(`Arbeitszeit von ${t.person} am ${parseDate(t.date).toLocaleDateString('de-AT')} löschen?`)) return; body = { start: '', end: '' }; }
+  else {
+    const v = prompt(`Arbeitszeit von ${t.person} am ${parseDate(t.date).toLocaleDateString('de-AT')}\nBeginn-Ende Pause, z. B. 07:00-15:30 30`, `${t.start}-${t.end || ''} ${t.pause || 0}`);
+    if (v === null) return;
+    const m = v.trim().match(/^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})?\s*(\d{1,3})?$/);
+    if (!m) return alert('Bitte so eintragen: 07:00-15:30 30');
+    const hm = x => x ? x.padStart(5, '0') : '';
+    body = { start: hm(m[1]), end: hm(m[2]), pause: parseInt(m[3] || '0', 10) };
+  }
+  try { await api('PUT', `/api/events/${encodeURIComponent(t.eventId)}/times`, { person: t.person, ...body }); await loadTimes(); }
+  catch (err) { alert(err.message); }
+});
 $('#timesMonth').addEventListener('change', loadTimes);
 $('#timesPerson').addEventListener('change', drawTimesList);
 $('#btnTimesCsv').onclick = () => {
-  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  // Text, der mit = + - @ beginnt, würde Excel als Formel lesen: mit ' entschärfen
+  const q = v => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x; return `"${x.replace(/"/g, '""')}"`; };
   const lines = [['Mitarbeiter', 'Datum', 'Terminart', 'Kunde', 'Beginn', 'Ende', 'Pause (Min.)', 'Stunden'].map(q).join(';'),
     ...timesRows().map(t => [t.person, t.date, typeById(t.type).name, t.customer, t.start, t.end, t.pause || 0, t.end ? (workMin(t) / 60).toFixed(2).replace('.', ',') : ''].map(q).join(';'))];
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });

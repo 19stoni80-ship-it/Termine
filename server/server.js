@@ -254,20 +254,23 @@ async function handle(req, res) {
      Datum und Art werden mitgespeichert, damit die Stundenliste auch nach dem Löschen eines Termins stimmt. */
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/times$/))) {
     if (!db.times || typeof db.times !== 'object') db.times = {};
-    const ev = db.events[r[1]];
-    if (!ev || !canSee(ev, me)) fail(404, 'Termin nicht gefunden');
-    if (m === 'GET') return send(res, 200, { times: db.times[ev.id] || {} });
+    const eid = r[1], ev = db.events[eid];
+    // gelöschter Termin: Admins können vorhandene Zeiten noch ändern oder löschen
+    if (ev ? !canSee(ev, me) : !(isAdmin && db.times[eid])) fail(404, 'Termin nicht gefunden');
+    if (m === 'GET') return send(res, 200, { times: db.times[eid] || {} });
     if (m === 'PUT') {
       const b = await readJson(req);
       const person = typeof b.person === 'string' ? b.person : '';
-      const team = Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person];
-      if (!team.includes(person)) fail(400, 'Diese Person ist bei dem Termin nicht eingeteilt.');
+      const team = ev ? (Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person]) : [];
+      const had = db.times[eid]?.[person];
+      if (!team.includes(person) && !(isAdmin && had)) fail(400, 'Diese Person ist bei dem Termin nicht eingeteilt.');
       if (!isAdmin && nameKey(person) !== nameKey(me.name)) fail(403, 'Du kannst nur deine eigenen Zeiten eintragen.');
+      if (b.onlyNew === true && had) fail(409, 'Es ist schon ein Beginn eingetragen. Bitte die Seite neu laden.');
       const hm = v => v === '' || v == null ? '' : typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : fail(400, 'Bitte die Uhrzeit als hh:mm eintragen.');
       const start = hm(b.start), end = hm(b.end);
       const pause = b.pause == null || b.pause === '' ? 0 : Number.isInteger(b.pause) && b.pause >= 0 && b.pause <= 600 ? b.pause : fail(400, 'Pause bitte in ganzen Minuten (0 bis 600).');
-      const all = db.times[ev.id] ||= {};
-      if (!start && !end) { delete all[person]; if (!Object.keys(all).length) delete db.times[ev.id]; save(); return send(res, 200, { times: db.times[ev.id] || {} }); }
+      const all = db.times[eid] ||= {};
+      if (!start && !end) { delete all[person]; if (!Object.keys(all).length) delete db.times[eid]; save(); return send(res, 200, { times: db.times[eid] || {} }); }
       if (!start) fail(400, 'Bitte den Beginn eintragen.');
       if (end) {
         const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
@@ -275,7 +278,8 @@ async function handle(req, res) {
         if (pause >= mins(end) - mins(start)) fail(400, 'Die Pause ist länger als die Arbeitszeit.');
       }
       const note = typeof b.note === 'string' ? b.note.trim().slice(0, 200) : '';
-      all[person] = { start, end, pause, note, date: ev.date, type: ev.type, customer: ev.customer || '', by: me.name, updated: now() };
+      const snap = ev ? { date: ev.date, type: ev.type, customer: ev.customer || '' } : { date: had.date, type: had.type, customer: had.customer };
+      all[person] = { start, end, pause, note, ...snap, by: me.name, updated: now() };
       save();
       return send(res, 200, { times: all });
     }
