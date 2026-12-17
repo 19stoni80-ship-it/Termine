@@ -1138,7 +1138,7 @@ sForm.addEventListener('submit', () => {
 $('#btnSettingsCancel').onclick = () => $('#dlgSettings').close();
 $('#btnLogout').onclick = async () => {
   try { await api('POST', '/api/logout', {}); } catch {}
-  me = null; events = []; absences = []; store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
+  me = null; events = []; absences = []; customers = []; $('#custList').innerHTML = ''; $('#btnCustSide').hidden = true; store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
 };
 $('#btnChangePw').onclick = () => { $('#dlgSettings').close(); showLogin('change'); };
 
@@ -1177,14 +1177,29 @@ async function loadCustomers() {
   $('#custList').innerHTML = customers.map(c => `<option value="${esc(c.name)}">${esc([c.phone, c.addresses.at(-1)].filter(Boolean).join(' · '))}</option>`).join('');
   $('#btnCustSide').hidden = false;
 }
-// Bekannten Kunden gewählt: Telefon und letzte Adresse übernehmen, wenn die Felder noch leer sind
-form.addEventListener('change', e => {
-  if (e.target.name !== 'customer' || me?.role !== 'admin') return;
-  const c = customers.find(x => normName(x.name) === normName(e.target.value)); if (!c) return;
+// Bekannten Kunden gewählt: Telefon und letzte Adresse übernehmen, wenn die Felder noch leer sind.
+// Mehrere Kunden mit diesem Namen: nicht raten, sondern zur Auswahl anbieten.
+function fillFromCustomer(c) {
   if (form.phone && !form.phone.value && c.phone) form.phone.value = c.phone;
   const last = c.addresses.at(-1);
   if (last && form.address && !form.address.value) form.address.value = last;
   else if (last && form.fromAddress && !form.fromAddress.value) form.fromAddress.value = last;
+}
+form.addEventListener('change', e => {
+  if (e.target.name !== 'customer' || me?.role !== 'admin') return;
+  form.querySelector('.cust-pick')?.remove();
+  const n = normName(e.target.value);
+  const hits = customers.filter(x => [x.name, ...(x.aliases || [])].some(a => normName(a) === n));
+  if (hits.length === 1) return fillFromCustomer(hits[0]);
+  if (hits.length > 1) e.target.closest('label').insertAdjacentHTML('afterend', `<div class="cust-pick"><small>Mehrere Kunden mit diesem Namen. Welcher ist es?</small>
+    ${hits.map(c => `<button type="button" data-pick="${esc(c.id)}">${esc([c.name, c.phone, c.addresses.at(-1)].filter(Boolean).join(' · '))}</button>`).join('')}
+    <button type="button" data-pick="">Neuer Kunde</button></div>`);
+});
+form.addEventListener('click', e => {
+  const b = e.target.closest('[data-pick]'); if (!b) return;
+  const c = customers.find(x => x.id === b.dataset.pick);
+  if (c) fillFromCustomer(c);
+  b.closest('.cust-pick').remove();
 });
 async function openCustomers() {
   $('#dlgSettings').close();
@@ -1234,7 +1249,7 @@ $('#btnCustDelete').onclick = async () => {
 $('#btnCustNewEvent').onclick = () => {
   if (!custCur) return; const c = custCur;
   $('#dlgCustomers').close();
-  openForm(null, { customer: c.name, phone: c.phone, address: c.addresses.at(-1) || '' });
+  openForm(null, { customer: c.name, phone: c.phone, address: c.addresses.at(-1) || '', fromAddress: c.addresses.at(-1) || '' });
 };
 $('#btnCustomers').onclick = openCustomers;
 $('#btnCustSide').onclick = openCustomers;

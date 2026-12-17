@@ -283,7 +283,7 @@ async function handle(req, res) {
     for (const ev of Array.isArray(b.events) ? b.events : []) {
       const id = String(ev?.id || '');
       if (!/^[\w-]{1,80}$/.test(id) || db.events[id]) continue;
-      try { const c = cleanEvent(id, ev, me, null); if (canSee(c, me)) { db.events[id] = c; added++; } } catch {}
+      try { const c = cleanEvent(id, ev, me, null); if (canSee(c, me)) { linkCustomer(c, null); db.events[id] = c; added++; } } catch {}
     }
     save();
     return send(res, 200, { added });
@@ -497,9 +497,13 @@ async function handle(req, res) {
         const st = stats[ev.customerId] ||= { events: 0, last: '' };
         st.events++; if (ev.date > st.last) st.last = ev.date;
       }
+      // Rechnungen über alle je verknüpften Termine, auch wenn der Termin inzwischen gelöscht ist
+      const byEvent = {};
+      for (const c of Object.values(db.customers)) for (const eid of c.eventIds || []) byEvent[eid] = c.id;
+      for (const ev of Object.values(db.events)) if (ev.customerId) byEvent[ev.id] = ev.customerId;
       const invs = {};
       for (const inv of Object.values(db.invoices)) {
-        const cid = db.events[inv.eventId]?.customerId; if (!cid || !inv.no) continue;
+        const cid = byEvent[inv.eventId]; if (!cid || !inv.no) continue;
         (invs[cid] ||= []).push({ id: inv.id, no: inv.no, grossC: inv.grossC, status: inv.status, paidAt: inv.paidAt || null, cancelled: !!inv.cancelledBy, kind: inv.kind });
       }
       return send(res, 200, { customers: Object.values(db.customers).map(c => ({ ...c, ...(stats[c.id] || { events: 0, last: '' }), invoices: invs[c.id] || [] })) });
@@ -509,11 +513,16 @@ async function handle(req, res) {
     const c = db.customers[id];
     if (m === 'PUT') {
       const b = await readJson(req);
-      const name = String(b.name ?? c.name).replace(/\s+/g, ' ').trim();
+      for (const k of ['name', 'phone', 'email', 'note']) if (b[k] != null && typeof b[k] !== 'string') fail(400, 'Ungültige Angaben');
+      if (b.addresses != null && !(Array.isArray(b.addresses) && b.addresses.every(a => typeof a === 'string'))) fail(400, 'Ungültige Adressen');
+      const name = (b.name ?? c.name).replace(/\s+/g, ' ').trim();
       if (!name) fail(400, 'Bitte einen Namen eintragen.');
+      // früheren Namen merken, damit alte und neue Termine mit dem alten Namen bei dieser Karte bleiben
+      if (normName(name) !== normName(c.name)) c.aliases = [...new Set([...(c.aliases || []), c.name])].slice(-10);
       c.name = name.slice(0, 200);
-      for (const k of ['phone', 'email', 'note']) if (k in b) c[k] = String(b[k] || '').trim().slice(0, k === 'note' ? 1000 : 120);
-      if (Array.isArray(b.addresses)) c.addresses = b.addresses.map(a => String(a || '').trim().slice(0, 300)).filter(Boolean).slice(0, 20);
+      for (const k of ['phone', 'email', 'note']) if (k in b) c[k] = (b[k] || '').trim().slice(0, k === 'note' ? 1000 : 120);
+      if (Array.isArray(b.addresses)) c.addresses = b.addresses.map(a => a.trim().slice(0, 300)).filter(Boolean).slice(0, 20);
+      c.manual = true;
       c.updated = now(); save();
       return send(res, 200, { customer: c });
     }
@@ -721,27 +730,57 @@ const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && k in o).map(k
 const NO_CARD_TYPES = ['wlb', 'dove'];
 const normName = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const digits = s => String(s || '').replace(/\D/g, '').replace(/^(00)?43/, '0');
+const nameKeys = c => [c.name, ...(c.aliases || [])].map(normName);
 function linkCustomer(ev, old) {
   if (!db.customers || typeof db.customers !== 'object') db.customers = {};
   delete ev.customerId;
+  const prevId = old?.customerId && Object.hasOwn(db.customers, old.customerId) ? old.customerId : null;
   const name = String(ev.customer || '').trim();
-  if (!name || NO_CARD_TYPES.includes(ev.type)) return;
-  const n = normName(name), ph = digits(ev.phone);
-  let c = old?.customerId && Object.hasOwn(db.customers, old.customerId) && normName(db.customers[old.customerId].name) === n ? db.customers[old.customerId] : null;
-  if (!c) c = Object.values(db.customers).find(x => normName(x.name) === n && (!ph || !x.phone || digits(x.phone) === ph));
-  if (!c) { c = { id: newId(), name: name.slice(0, 200), phone: '', email: '', note: '', addresses: [], created: now() }; db.customers[c.id] = c; }
-  if (!c.phone && ev.phone) c.phone = String(ev.phone).slice(0, 60);
-  for (const a of [ev.address, ev.fromAddress, ev.toAddress]) {
-    const t = String(a || '').trim();
-    if (t && !c.addresses.some(x => x.toLowerCase() === t.toLowerCase())) c.addresses.push(t.slice(0, 300));
+  let c = null;
+  if (name && !NO_CARD_TYPES.includes(ev.type)) {
+    const n = normName(name), ph = digits(ev.phone);
+    // Name im Termin unverändert: bei der bisherigen Karte bleiben, auch wenn die Karte umbenannt wurde
+    if (prevId && (normName(old.customer) === n || nameKeys(db.customers[prevId]).includes(n))) c = db.customers[prevId];
+    if (!c) {
+      let cand = Object.values(db.customers).filter(x => nameKeys(x).includes(n) && (!ph || !x.phone || digits(x.phone) === ph));
+      if (cand.length > 1 && ph) { const exact = cand.filter(x => digits(x.phone) === ph); if (exact.length) cand = exact; }
+      if (cand.length > 1) {
+        const addr = [ev.address, ev.fromAddress, ev.toAddress].map(normName).filter(Boolean);
+        const byAddr = cand.filter(x => x.addresses.some(a => addr.includes(normName(a))));
+        if (byAddr.length) cand = byAddr;
+      }
+      if (cand.length === 1) c = cand[0];
+      else if (cand.length > 1) c = null; // nicht eindeutig: nicht raten, Termin bleibt ohne Karte
+      else { c = { id: newId(), name: name.slice(0, 200), phone: '', email: '', note: '', addresses: [], aliases: [], eventIds: [], created: now() }; db.customers[c.id] = c; }
+    }
   }
-  if (c.addresses.length > 20) c.addresses = c.addresses.slice(-20);
-  c.updated = now();
-  ev.customerId = c.id;
+  if (c) {
+    if (!c.phone && ev.phone) c.phone = String(ev.phone).slice(0, 60);
+    for (const a of [ev.address, ev.fromAddress, ev.toAddress]) {
+      const t = String(a || '').trim();
+      if (t && !c.addresses.some(x => x.toLowerCase() === t.toLowerCase())) c.addresses.push(t.slice(0, 300));
+    }
+    if (c.addresses.length > 20) c.addresses = c.addresses.slice(-20);
+    c.eventIds = [...new Set([...(c.eventIds || []), ev.id])];
+    c.updated = now();
+    ev.customerId = c.id;
+  }
+  // Termin hat die Karte gewechselt: alte Karte aufräumen, wenn sie automatisch entstand und nichts mehr daran hängt
+  if (prevId && prevId !== c?.id) {
+    const pc = db.customers[prevId];
+    pc.eventIds = (pc.eventIds || []).filter(x => x !== ev.id);
+    const used = Object.values(db.events).some(x => x.id !== ev.id && x.customerId === prevId);
+    const invs = Object.values(db.invoices).some(i => pc.eventIds.includes(i.eventId));
+    if (!used && !invs && !pc.manual && !pc.email && !pc.note) delete db.customers[prevId];
+  }
 }
 // Einmalig: vorhandene Termine in die Kartei übernehmen
 function initCustomers() {
-  if (db.customersInit) return;
+  if (db.customersInit) {
+    // ältere Karten ohne Terminliste nachtragen
+    for (const c of Object.values(db.customers || {})) if (!Array.isArray(c.eventIds)) c.eventIds = Object.values(db.events).filter(e => e.customerId === c.id).map(e => e.id);
+    return;
+  }
   db.customers = db.customers || {};
   for (const ev of Object.values(db.events).sort((a, b) => (a.created || 0) - (b.created || 0))) linkCustomer(ev, ev);
   db.customersInit = true; save();

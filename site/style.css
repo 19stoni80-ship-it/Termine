@@ -570,3 +570,6 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 .cust-ev .dot { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
 .link-btn { border: 0; background: none; color: #1f5fa8; padding: 0; margin-bottom: 8px; }
 #btnCustSide[hidden], #formCustomer[hidden], #custListView[hidden] { display: none; }
+.cust-pick { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: #fff6e0; border: 1px solid #f0d48a; border-radius: 8px; padding: 6px 8px; margin: -4px 0 8px; }
+.cust-pick small { width: 100%; }
+.cust-pick button { font-size: .85rem; padding: 4px 8px; }
