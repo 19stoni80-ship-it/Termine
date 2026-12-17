@@ -300,9 +300,12 @@
           <label class="check"><input type="checkbox" name="remindBefore">
             <input type="number" name="remindMinutes" min="5" max="600" step="5" class="inline num"> Minuten vorher</label>
           <label class="check"><input type="checkbox" name="onlyMine"> Nur für Termine, bei denen ich eingeteilt bin</label>
-          <p class="hint">Erinnerungen kommen vorerst nur, solange die App geöffnet ist.</p>
+          <p class="hint" id="pushInfo">Erinnerungen und Nachrichten, wenn du eingeteilt wirst oder sich ein Termin ändert, kommen auch bei geschlossener App, sobald du sie auf diesem Gerät erlaubst.</p>
+          <p class="hint ios-hint" id="pushIos" hidden>📱 iPhone/iPad: Benachrichtigungen gehen nur, wenn die App auf dem Home-Bildschirm liegt. In Safari auf „Teilen“ ⬆️ tippen, „Zum Home-Bildschirm“ wählen und die App dann von dort öffnen.</p>
           <div class="set-row">
             <button type="button" id="btnNotify">Benachrichtigungen erlauben</button>
+            <button type="button" id="btnPushTest" hidden>Testnachricht an dieses Gerät</button>
+            <button type="button" id="btnPushOff" hidden>Auf diesem Gerät ausschalten</button>
             <button type="submit" class="primary" value="save">Erinnerungen speichern</button>
           </div>
         </section>

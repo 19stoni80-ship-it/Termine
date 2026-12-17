@@ -3,6 +3,7 @@
 'use strict';
 const http = require('node:http');
 const crypto = require('node:crypto');
+const https = require('node:https');
 const fs = require('node:fs');
 const path = require('node:path');
 const stream = require('node:stream');
@@ -23,7 +24,7 @@ fs.mkdirSync(INVOICE_DIR, { recursive: true });
 fs.mkdirSync(PROTO_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {}, customers: {}, times: {}, protocols: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {}, customers: {}, times: {}, protocols: {}, push: { subs: {}, prefs: {}, sent: {} } };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -227,7 +228,7 @@ async function handle(req, res) {
     const u = db.users.find(x => x.id === r[1]); if (!u) fail(404, 'Unbekannt');
     const b = await readJson(req);
     if (u.id === me.id && (b.active === false || (b.role && b.role !== 'admin'))) fail(400, 'Du kannst dich nicht selbst sperren oder zurückstufen');
-    if (typeof b.active === 'boolean') { u.active = b.active; if (!b.active) endSessionsOf(u.id); }
+    if (typeof b.active === 'boolean') { u.active = b.active; if (!b.active) { endSessionsOf(u.id); pushDropUser(u.id); } }
     if (b.role === 'admin' || b.role === 'user') u.role = b.role;
     if (b.password !== undefined) {
       if (!pwOk(b.password)) fail(400, 'Startpasswort: mindestens 8 Zeichen');
@@ -244,7 +245,7 @@ async function handle(req, res) {
     db.users = db.users.filter(x => x.id !== u.id);
     // Abwesenheiten (auch Krankenstand) der gelöschten Person mitlöschen
     for (const [k, a] of Object.entries(db.absences || {})) if (a.person === u.name) delete db.absences[k];
-    endSessionsOf(u.id); save();
+    endSessionsOf(u.id); pushDropUser(u.id); save();
     // Termine behalten den Namen als Text, damit nichts verloren geht
     return send(res, 200, {});
   }
@@ -359,14 +360,17 @@ async function handle(req, res) {
       // Reserviert/Fix dürfen nur Admins setzen bzw. bestätigen
       if (!isAdmin) ev.status = db.events[id]?.status || '';
       if (!canSee(ev, me)) fail(403, 'Du kannst nur Termine speichern, bei denen du selbst eingeteilt bist.');
+      const before = db.events[id] ? { ...db.events[id] } : null;
       linkCustomer(ev, db.events[id]);
       for (const t of Object.values(db.times?.[id] || {})) Object.assign(t, { date: ev.date, type: ev.type, customer: ev.customer || '' });
       db.events[id] = ev; save();
+      pushEventChange(before, ev, me);
       return send(res, 200, { event: ev });
     }
     if (m === 'DELETE') {
       const ev0 = db.events[id];
       delete db.events[id];
+      if (ev0) pushEventChange(ev0, null, me);
       for (const ph of Object.values(db.photos)) if (ph.eventId === id) removePhoto(ph.id);
       for (const f of Object.values(db.files)) if (f.eventId === id) removeFile(f.id);
       for (const v of Object.values(db.videos)) if (v.eventId === id) removeVideo(v.id);
@@ -558,6 +562,46 @@ async function handle(req, res) {
      Ausgestellte Rechnungen werden nie geändert oder gelöscht, auch nicht mit dem Termin. */
   /* Terminarten: alle lesen, nur Admins ändern. Eingebaute Arten werden nur überlagert (Name, Farbe, Reihenfolge,
      gelöscht, Felder), eigene Arten bekommen eine feste id, die nie wieder vergeben wird. Löschen ist nur ein Kennzeichen. */
+  /* Benachrichtigungen aufs Handy (Web Push). Abo je Gerät, nur nach Tippen auf „erlauben“. */
+  if (p.startsWith('/api/push/')) {
+    const P = pushStore();
+    if (p === '/api/push/key' && m === 'GET') return send(res, 200, { key: vapid().publicB64 });
+    if (p === '/api/push/subscribe' && m === 'POST') {
+      const b = await readJson(req);
+      const sub = cleanSub(b.subscription);
+      for (const [k, x] of Object.entries(P.subs)) if (x.endpoint === sub.endpoint) delete P.subs[k];
+      if (Object.values(P.subs).filter(x => x.user === me.id).length >= 10) fail(400, 'Höchstens 10 Geräte je Benutzer.');
+      P.subs[newId()] = { user: me.id, ...sub, created: now() };
+      save();
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/push/unsubscribe' && m === 'POST') {
+      const b = await readJson(req);
+      for (const [k, x] of Object.entries(P.subs)) if (x.user === me.id && x.endpoint === b.endpoint) delete P.subs[k];
+      save(); return send(res, 200, {});
+    }
+    if (p === '/api/push/status' && m === 'POST') {
+      const b = await readJson(req);
+      return send(res, 200, { active: Object.values(P.subs).some(x => x.user === me.id && x.endpoint === b.endpoint), prefs: pushPrefs(me.id) });
+    }
+    if (p === '/api/push/prefs' && m === 'PUT') {
+      const b = await readJson(req);
+      P.prefs[me.id] = {
+        remindDay: b.remindDay === true, remindDayTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(b.remindDayTime || '') ? b.remindDayTime : '18:00',
+        remindBefore: b.remindBefore === true, remindMinutes: Number.isInteger(b.remindMinutes) ? Math.min(600, Math.max(5, b.remindMinutes)) : 60,
+        onlyMine: b.onlyMine !== false,
+      };
+      save(); return send(res, 200, { prefs: P.prefs[me.id] });
+    }
+    if (p === '/api/push/test' && m === 'POST') {
+      const b = await readJson(req);
+      const sub = Object.values(P.subs).find(x => x.user === me.id && x.endpoint === b.endpoint);
+      if (!sub) fail(404, 'Dieses Gerät ist nicht angemeldet.');
+      const r2 = await pushSend(sub, { title: 'Testnachricht', body: 'Benachrichtigungen funktionieren auf diesem Gerät.', url: './' });
+      if (!r2.ok) fail(502, 'Der Push-Dienst hat die Nachricht nicht angenommen (' + r2.status + ').');
+      return send(res, 200, { ok: true });
+    }
+  }
   /* Abwesenheiten (Urlaub, Krankenstand): alle sehen, wer wann fehlt; die Art (z. B. krank) sehen nur Admins und die Person selbst.
      Mitarbeiter tragen nur sich selbst ein, Admins alle. */
   if (p === '/api/absences' || p.startsWith('/api/absences/')) {
@@ -892,6 +936,160 @@ function initCustomers() {
   for (const ev of Object.values(db.events).sort((a, b) => (a.created || 0) - (b.created || 0))) linkCustomer(ev, ev);
   db.customersInit = true; save();
 }
+/* ---------- Web Push (RFC 8291 + VAPID), ohne fremde Bibliotheken ---------- */
+const b64u = buf => Buffer.from(buf).toString('base64url');
+let vapidKeys = null;
+function vapid() {
+  if (vapidKeys) return vapidKeys;
+  const file = path.join(DATA, 'vapid.json'); // privater Schlüssel bleibt am Server, nie im Repo
+  let jwk;
+  try { jwk = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  if (!jwk?.d) {
+    jwk = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'jwk' });
+    fs.writeFileSync(file, JSON.stringify(jwk), { mode: 0o600 });
+  }
+  const priv = crypto.createPrivateKey({ key: jwk, format: 'jwk' });
+  const pub = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]);
+  return (vapidKeys = { priv, publicB64: b64u(pub) });
+}
+function pushStore() {
+  if (!db.push || typeof db.push !== 'object') db.push = {};
+  for (const k of ['subs', 'prefs', 'sent']) if (!db.push[k] || typeof db.push[k] !== 'object') db.push[k] = {};
+  return db.push;
+}
+const pushPrefs = uid => ({ remindDay: true, remindDayTime: '18:00', remindBefore: true, remindMinutes: 60, onlyMine: true, ...(pushStore().prefs[uid] || {}) });
+// Nur bekannte Push-Dienste, damit der Server keine beliebigen Adressen aufruft
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /^[\w-]+\.push\.services\.mozilla\.com$/, /^web\.push\.apple\.com$/, /^[\w-]+\.notify\.windows\.com$/, /^android\.googleapis\.com$/];
+function cleanSub(s) {
+  if (!s || typeof s !== 'object' || typeof s.endpoint !== 'string' || s.endpoint.length > 1000) fail(400, 'Ungültiges Abo');
+  let u; try { u = new URL(s.endpoint); } catch { fail(400, 'Ungültiges Abo'); }
+  if (u.protocol !== 'https:' || u.port || u.username || !PUSH_HOSTS.some(rx => rx.test(u.hostname))) fail(400, 'Dieser Push-Dienst wird nicht unterstützt.');
+  const p256dh = Buffer.from(String(s.keys?.p256dh || ''), 'base64url'), auth = Buffer.from(String(s.keys?.auth || ''), 'base64url');
+  if (p256dh.length !== 65 || p256dh[0] !== 4 || auth.length !== 16) fail(400, 'Ungültiges Abo');
+  return { endpoint: u.href, p256dh: b64u(p256dh), auth: b64u(auth) };
+}
+function pushEncrypt(sub, text) {
+  const uaPub = Buffer.from(sub.p256dh, 'base64url'), authSecret = Buffer.from(sub.auth, 'base64url');
+  const ecdh = crypto.createECDH('prime256v1'); ecdh.generateKeys();
+  const asPub = ecdh.getPublicKey(), shared = ecdh.computeSecret(uaPub);
+  const hmac = (key, data) => crypto.createHmac('sha256', key).update(data).digest();
+  const prkKey = hmac(authSecret, shared);
+  const ikm = hmac(prkKey, Buffer.concat([Buffer.from('WebPush: info\0'), uaPub, asPub, Buffer.from([1])]));
+  const salt = crypto.randomBytes(16), prk = hmac(salt, ikm);
+  const cek = hmac(prk, Buffer.from('Content-Encoding: aes128gcm\0\x01')).subarray(0, 16);
+  const nonce = hmac(prk, Buffer.from('Content-Encoding: nonce\0\x01')).subarray(0, 12);
+  const c = crypto.createCipheriv('aes-128-gcm', cek, nonce);
+  const body = Buffer.concat([c.update(Buffer.concat([Buffer.from(text, 'utf8'), Buffer.from([2])])), c.final(), c.getAuthTag()]);
+  const rs = Buffer.alloc(4); rs.writeUInt32BE(4096);
+  return Buffer.concat([salt, rs, Buffer.from([asPub.length]), asPub, body]);
+}
+function vapidAuth(endpoint) {
+  const v = vapid(), aud = new URL(endpoint).origin;
+  const web = String(companyNow().web || '').replace(/^https?:\/\//, '');
+  const head = b64u(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
+  const claims = b64u(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: process.env.PUSH_SUBJECT || (web ? 'https://' + web : 'mailto:admin@example.com') }));
+  const sig = crypto.sign('sha256', Buffer.from(head + '.' + claims), { key: v.priv, dsaEncoding: 'ieee-p1363' });
+  return `vapid t=${head}.${claims}.${b64u(sig)}, k=${v.publicB64}`;
+}
+function pushSend(sub, msg) {
+  return new Promise(resolve => {
+    let body; try { body = pushEncrypt(sub, JSON.stringify(msg)); } catch { return resolve({ ok: false, status: 'Verschlüsselung' }); }
+    const u = new URL(sub.endpoint);
+    const req = https.request({ hostname: u.hostname, path: u.pathname + u.search, method: 'POST', timeout: 10000, headers: {
+      'Content-Type': 'application/octet-stream', 'Content-Encoding': 'aes128gcm', 'Content-Length': body.length, TTL: '86400', Urgency: 'normal', Authorization: vapidAuth(sub.endpoint) } }, r => {
+      r.resume();
+      if (r.statusCode === 404 || r.statusCode === 410) { // Abo abgelaufen: entfernen
+        const P = pushStore(); for (const [k, x] of Object.entries(P.subs)) if (x.endpoint === sub.endpoint) delete P.subs[k]; save();
+      }
+      resolve({ ok: r.statusCode >= 200 && r.statusCode < 300, status: r.statusCode });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', () => resolve({ ok: false, status: 'Netzwerk' }));
+    req.end(body);
+  });
+}
+function pushToUser(uid, msg) {
+  for (const sub of Object.values(pushStore().subs).filter(x => x.user === uid)) pushSend(sub, msg).catch(() => {});
+}
+function pushDropUser(uid) { const P = pushStore(); for (const [k, x] of Object.entries(P.subs)) if (x.user === uid) delete P.subs[k]; }
+// Kurzer Text ohne Telefon, Preise oder Notiz
+const TYPE_LABEL = id => ownItem(typesCfg(), id)?.name || (isBuiltin(id) ? BUILTIN_TYPES[id] : 'Termin');
+const pushDay = d => { const [y, mo, da] = d.split('-').map(Number); const w = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][new Date(Date.UTC(y, mo - 1, da)).getUTCDay()]; return `${w} ${String(da).padStart(2, '0')}.${String(mo).padStart(2, '0')}.`; };
+const pushPlace = ev => ev.fromAddress && ev.toAddress ? `${ev.fromAddress} → ${ev.toAddress}` : ev.address || ev.fromAddress || ev.branch || ev.city || '';
+const pushLine = ev => `${pushDay(ev.date)} ${ev.start}–${ev.end} · ${TYPE_LABEL(ev.type)}${pushPlace(ev) ? ' · ' + pushPlace(ev) : ''}`;
+// Änderungen sammeln (z. B. mehrtägige Aufträge) und je Person zu einer Nachricht zusammenfassen
+const pushQueue = new Map();
+function pushQueueAdd(uid, kind, ev) {
+  const q = pushQueue.get(uid) || { items: [], timer: null };
+  q.items.push({ kind, ev });
+  clearTimeout(q.timer);
+  q.timer = setTimeout(() => { pushQueue.delete(uid); pushFlush(uid, q.items); }, 5000);
+  pushQueue.set(uid, q);
+}
+function pushFlush(uid, items) {
+  const last = new Map(); for (const it of items) last.set(it.ev.id, it); // je Termin nur der letzte Stand
+  const list = [...last.values()].sort((a, b) => (a.ev.date + a.ev.start).localeCompare(b.ev.date + b.ev.start));
+  if (!list.length) return;
+  const titles = { add: 'Neu eingeteilt', change: 'Termin geändert', remove: 'Nicht mehr eingeteilt', delete: 'Termin abgesagt' };
+  const kinds = [...new Set(list.map(x => x.kind))];
+  const title = list.length === 1 ? titles[list[0].kind] : kinds.length === 1 ? `${titles[kinds[0]]}: ${list.length} Termine` : `${list.length} Änderungen an deinen Terminen`;
+  const body = list.slice(0, 6).map(x => (list.length > 1 && kinds.length > 1 ? titles[x.kind] + ': ' : '') + pushLine(x.ev)).join('\n') + (list.length > 6 ? `\n+ ${list.length - 6} weitere` : '');
+  const one = list.length === 1 && list[0].kind !== 'delete' && list[0].kind !== 'remove' ? list[0].ev.id : '';
+  pushToUser(uid, { title, body, url: one ? './#ev=' + encodeURIComponent(one) : './', tag: 'chg-' + (one || Date.now()) });
+}
+function pushEventChange(before, after, actor) {
+  try {
+    if (!Object.keys(pushStore().subs).length) return;
+    const team = ev => ev ? (Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person]).filter(Boolean) : [];
+    const visible = (ev, u) => ev && (u.role === 'admin' || ev.status !== 'reserviert');
+    for (const u of db.users.filter(x => x.active !== false && x.id !== actor.id)) {
+      const inB = team(before).some(n => nameKey(n) === nameKey(u.name)) && visible(before, u);
+      const inA = team(after).some(n => nameKey(n) === nameKey(u.name)) && visible(after, u);
+      if (!inB && inA) pushQueueAdd(u.id, 'add', after);
+      else if (inB && !after) pushQueueAdd(u.id, 'delete', before);
+      else if (inB && !inA) pushQueueAdd(u.id, 'remove', before);
+      else if (inB && inA && ['date', 'start', 'end', 'address', 'fromAddress', 'toAddress', 'branch'].some(k => (before[k] || '') !== (after[k] || ''))) pushQueueAdd(u.id, 'change', after);
+    }
+  } catch (err) { console.error('Push:', err.message); } // ein Push-Fehler darf das Speichern nie stören
+}
+// Erinnerungen am Server (Zeitzone Europe/Vienna); gesendete merken, damit nach Neustart nichts doppelt kommt
+function viennaParts(t = Date.now()) {
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t));
+  const g = k => f.find(x => x.type === k).value;
+  return { date: `${g('year')}-${g('month')}-${g('day')}`, min: +g('hour') * 60 + +g('minute') };
+}
+function pushReminders() {
+  try {
+    const P = pushStore(); if (!Object.keys(P.subs).length) return;
+    let changed = false;
+    const nowV = viennaParts(), tomorrow = viennaParts(Date.now() + 864e5).date;
+    const users = new Set(Object.values(P.subs).map(x => x.user));
+    for (const uid of users) {
+      const u = db.users.find(x => x.id === uid); if (!u || u.active === false) continue;
+      const pr = pushPrefs(uid);
+      const mine = ev => (Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person]).some(n => nameKey(n) === nameKey(u.name));
+      const evs = Object.values(db.events).filter(ev => canSee(ev, u) && (pr.onlyMine || u.role !== 'admin' ? mine(ev) : true));
+      if (pr.remindDay) {
+        const at = +pr.remindDayTime.slice(0, 2) * 60 + +pr.remindDayTime.slice(3), key = `${uid}|day|${tomorrow}`;
+        const list = evs.filter(ev => ev.date === tomorrow).sort((a, b) => a.start.localeCompare(b.start));
+        if (nowV.min >= at && list.length && !P.sent[key]) {
+          P.sent[key] = Date.now(); changed = true;
+          pushToUser(uid, { title: `Morgen: ${list.length} ${list.length === 1 ? 'Termin' : 'Termine'}`, body: list.slice(0, 6).map(pushLine).join('\n'), url: './', tag: 'day-' + tomorrow });
+        }
+      }
+      if (pr.remindBefore) for (const ev of evs.filter(e => e.date === nowV.date)) {
+        const start = +ev.start.slice(0, 2) * 60 + +ev.start.slice(3), key = `${uid}|before|${ev.id}|${ev.date}T${ev.start}`;
+        if (start > nowV.min && start - nowV.min <= pr.remindMinutes && !P.sent[key]) {
+          P.sent[key] = Date.now(); changed = true;
+          pushToUser(uid, { title: `In ${start - nowV.min} Min.: ${TYPE_LABEL(ev.type)}`, body: pushLine(ev), url: './#ev=' + encodeURIComponent(ev.id), tag: 'before-' + ev.id });
+        }
+      }
+    }
+    for (const [k, t] of Object.entries(P.sent)) if (Date.now() - t > 3 * 864e5) { delete P.sent[k]; changed = true; }
+    if (changed) save();
+  } catch (err) { console.error('Erinnerungen:', err.message); }
+}
+setInterval(pushReminders, 60 * 1000).unref();
 /* ---------- Terminarten ---------- */
 const BUILTIN_TYPES = { uebersiedlung: 'Übersiedlung', transport: 'Transport', hv: 'HV aufstellen', punsch: 'Punschlieferungen', raeumung: 'Räumungen',
   besichtigung: 'Besichtigung', dove: 'Dove Tour', wahlplakat: 'Wahlplakatständer', wlb: 'WLB', angebot: 'Angebot schreiben', lager: 'Lager' };

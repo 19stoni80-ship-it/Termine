@@ -164,7 +164,7 @@ async function loadAll() {
   settings.people = users.filter(x => x.active).map(x => x.name);
   settings.me = me.name;
   events = e.events;
-  cacheData(); refreshSelects(); render(); checkReminders();
+  cacheData(); refreshSelects(); render(); checkReminders(); openFromHash();
 }
 const anyDialogOpen = () => !!document.querySelector('dialog[open]');
 setInterval(() => { if (me && !document.hidden && !anyDialogOpen()) loadAll().catch(() => {}); }, 30000);
@@ -1136,10 +1136,11 @@ sForm.addEventListener('submit', () => {
     remindBefore: sForm.remindBefore.checked, remindMinutes: Math.max(5, Number(sForm.remindMinutes.value) || 60),
     onlyMine: sForm.onlyMine.checked,
   });
-  saveSettings(); render();
+  saveSettings(); render(); syncPushPrefs();
 });
 $('#btnSettingsCancel').onclick = () => $('#dlgSettings').close();
 $('#btnLogout').onclick = async () => {
+  await pushUnsubscribe(); // dieses Gerät bekommt nach dem Abmelden keine Nachrichten mehr
   try { await api('POST', '/api/logout', {}); } catch {}
   me = null; events = []; absences = []; customers = []; $('#custList').innerHTML = ''; timesList = []; $('#timesBody').innerHTML = ''; $('#btnCustSide').hidden = true; store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
 };
@@ -1755,13 +1756,57 @@ async function start() {
 }
 
 /* ---------- Erinnerungen ---------- */
-function updateNotifyButton() {
+/* Benachrichtigungen per Web Push: Abo je Gerät, Erinnerungen laufen am Server */
+const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let pushOn = store.get('pushOn', false);
+async function pushSub() { const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('Service Worker nicht bereit')), 3000))]); return reg.pushManager.getSubscription(); }
+async function updateNotifyButton() {
   const b = $('#btnNotify');
-  if (!('Notification' in window)) { b.disabled = true; b.textContent = 'Benachrichtigungen werden hier nicht unterstützt'; return; }
-  b.disabled = Notification.permission !== 'default';
-  b.textContent = { granted: 'Benachrichtigungen sind erlaubt', denied: 'Benachrichtigungen sind blockiert', default: 'Benachrichtigungen erlauben' }[Notification.permission];
+  $('#pushIos').hidden = !(isIos && !isStandalone);
+  $('#btnPushTest').hidden = $('#btnPushOff').hidden = true;
+  if (!pushSupported()) { b.disabled = true; b.textContent = isIos && !isStandalone ? 'Zuerst zum Home-Bildschirm hinzufügen' : 'Benachrichtigungen werden hier nicht unterstützt'; return; }
+  if (Notification.permission === 'denied') { b.disabled = true; b.textContent = 'Benachrichtigungen sind blockiert (in den Browser-Einstellungen erlauben)'; return; }
+  let active = false;
+  try { const sub = await pushSub(); if (sub) active = (await api('POST', '/api/push/status', { endpoint: sub.endpoint })).active; } catch {}
+  pushOn = active; store.set('pushOn', active);
+  b.disabled = active; b.textContent = active ? '✓ Benachrichtigungen auf diesem Gerät aktiv' : 'Benachrichtigungen erlauben';
+  $('#btnPushTest').hidden = $('#btnPushOff').hidden = !active;
 }
-$('#btnNotify').onclick = async () => { await Notification.requestPermission(); updateNotifyButton(); };
+const keyBytes = b64 => { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4)); return Uint8Array.from(s, c => c.charCodeAt(0)); };
+$('#btnNotify').onclick = async () => {
+  const b = $('#btnNotify'); b.disabled = true;
+  try {
+    if ((await Notification.requestPermission()) !== 'granted') return;
+    const { key } = await api('GET', '/api/push/key');
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+    await api('POST', '/api/push/subscribe', { subscription: sub.toJSON() });
+    await syncPushPrefs();
+  } catch (err) { alert('Benachrichtigungen konnten nicht eingeschaltet werden: ' + err.message); }
+  finally { updateNotifyButton(); }
+};
+$('#btnPushTest').onclick = async () => {
+  try { const sub = await pushSub(); await api('POST', '/api/push/test', { endpoint: sub?.endpoint }); alert('Testnachricht gesendet. Sie sollte in wenigen Sekunden erscheinen.'); }
+  catch (err) { alert(err.message); }
+};
+$('#btnPushOff').onclick = async () => { await pushUnsubscribe(); updateNotifyButton(); };
+async function pushUnsubscribe() {
+  try { const sub = pushSupported() ? await pushSub() : null; if (sub) { await api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); } } catch {}
+  pushOn = false; store.set('pushOn', false);
+}
+const syncPushPrefs = () => api('PUT', '/api/push/prefs', { remindDay: settings.remindDay, remindDayTime: settings.remindDayTime, remindBefore: settings.remindBefore, remindMinutes: settings.remindMinutes, onlyMine: settings.onlyMine }).catch(() => {});
+// Tippen auf eine Benachrichtigung: Termin öffnen
+function openFromHash() {
+  const m = location.hash.match(/^#ev=([\w-]{1,80})$/); if (!m || !me) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (events.some(x => x.id === m[1])) { anyDialogOpen() && document.querySelectorAll('dialog[open]').forEach(d => d.close()); openDetail(m[1]); }
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {
+  if (e.data?.open) { const u = new URL(e.data.open); location.hash = u.hash; openFromHash(); }
+});
 
 async function notify(title, body, tag) {
   const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
@@ -1769,6 +1814,7 @@ async function notify(title, body, tag) {
   else new Notification(title, { body, tag });
 }
 function checkReminders() {
+  if (pushOn) return; // Erinnerungen kommen dann vom Server, sonst doppelt
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const sent = store.get('sent', {});
   const now = new Date();
