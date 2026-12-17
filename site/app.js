@@ -152,6 +152,8 @@ const cacheData = () => store.set('cache', { events, people: settings.people, ty
 async function loadAll() {
   const [u, e, ty, ab] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/events'), api('GET', '/api/types').catch(() => null), api('GET', '/api/absences').catch(() => null)]);
   if (ab) absences = ab.absences || [];
+  $('#btnCustSide').hidden = me?.role !== 'admin';
+  if (me?.role === 'admin') loadCustomers().catch(() => {});
   if (ty) { typeCfg = { items: ty.items || {} }; buildTypes(); }
   if (me?.role === 'admin') api('GET', '/api/retention').then(r => { retentionLive = r.live; }).catch(() => {});
   users = u.users;
@@ -289,6 +291,7 @@ function updateExtraFields() {
     return `${f.heading ? `<h5 class="extra-head">${esc(f.heading)}</h5>` : ''}<label class="${f.half ? 'half' : ''}">${esc(f.label)}${req ? ' *' : ''}${input}</label>`;
   }).join('');
   box.hidden = !t.fields.length;
+  if (me?.role === 'admin') box.querySelector('[name=customer]')?.setAttribute('list', 'custList');
   box.querySelectorAll('[name]').forEach(el => { if (values[el.name]) el.value = values[el.name]; });
 }
 function renderStaff(selected) {
@@ -1152,6 +1155,77 @@ $('#btnExport').onclick = () => {
 };
 
 /* ---------- Mitarbeiter verwalten (Admins) ---------- */
+/* ---------- Kundenkartei (nur Admins) ---------- */
+let customers = [], custCur = null;
+const cf = $('#formCustomer');
+const normName = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+async function loadCustomers() {
+  customers = (await api('GET', '/api/customers')).customers || [];
+  $('#custList').innerHTML = customers.map(c => `<option value="${esc(c.name)}">${esc([c.phone, c.addresses.at(-1)].filter(Boolean).join(' · '))}</option>`).join('');
+  $('#btnCustSide').hidden = false;
+}
+// Bekannten Kunden gewählt: Telefon und letzte Adresse übernehmen, wenn die Felder noch leer sind
+form.addEventListener('change', e => {
+  if (e.target.name !== 'customer' || me?.role !== 'admin') return;
+  const c = customers.find(x => normName(x.name) === normName(e.target.value)); if (!c) return;
+  if (form.phone && !form.phone.value && c.phone) form.phone.value = c.phone;
+  const last = c.addresses.at(-1);
+  if (last && form.address && !form.address.value) form.address.value = last;
+  else if (last && form.fromAddress && !form.fromAddress.value) form.fromAddress.value = last;
+});
+async function openCustomers() {
+  $('#dlgSettings').close();
+  try { await loadCustomers(); } catch (err) { alert(err.message); return; }
+  $('#custSearch').value = ''; showCustList();
+  $('#dlgCustomers').showModal();
+}
+function showCustList() {
+  cf.hidden = true; $('#custListView').hidden = false; custCur = null;
+  const q = normName($('#custSearch').value), qd = q.replace(/\D/g, '');
+  const list = customers.filter(c => !q || normName(c.name).includes(q) || (qd.length > 2 && String(c.phone).replace(/\D/g, '').includes(qd))
+    || c.addresses.some(a => normName(a).includes(q))).sort((a, b) => (b.last || '').localeCompare(a.last || '') || a.name.localeCompare(b.name));
+  $('#custCount').textContent = `${list.length} von ${customers.length} Kunden`;
+  $('#custRows').innerHTML = list.slice(0, 300).map(c => `<button type="button" class="cust-row" data-cid="${esc(c.id)}">
+    <b>${esc(c.name)}</b><small>${esc([c.phone, c.addresses.at(-1)].filter(Boolean).join(' · '))}</small>
+    <span class="cust-meta">${c.events} ${c.events === 1 ? 'Termin' : 'Termine'}${c.last ? ' · zuletzt ' + esc(parseDate(c.last).toLocaleDateString('de-AT')) : ''}</span></button>`).join('')
+    || '<p class="hint">Keine Kunden gefunden.</p>';
+}
+function showCustomer(c) {
+  custCur = c; $('#custListView').hidden = true; cf.hidden = false; $('#custError').hidden = true;
+  cf.name.value = c.name; cf.phone.value = c.phone || ''; cf.email.value = c.email || ''; cf.note.value = c.note || ''; cf.addresses.value = c.addresses.join('\n');
+  const evs = events.filter(e => e.customerId === c.id).sort((a, b) => b.date.localeCompare(a.date));
+  $('#custEvents').innerHTML = evs.map(ev => { const t = typeById(ev.type); return `<button type="button" class="cust-ev" data-eid="${esc(ev.id)}" style="--c:${t.color}">
+    <span class="dot"></span>${esc(parseDate(ev.date).toLocaleDateString('de-AT'))} ${esc(ev.start)} · ${esc(t.name)}${ev.address || ev.fromAddress ? ' · ' + esc(ev.address || ev.fromAddress) : ''}</button>`; }).join('') || '<p class="hint">Keine Termine.</p>';
+  $('#custInvoices').innerHTML = c.invoices.map(i => `<button type="button" class="cust-ev" data-inv="${esc(i.id)}">${i.kind === 'storno' ? 'Storno ' : ''}Nr. ${esc(i.no)} · ${esc(cents(i.grossC))} · ${i.cancelled ? 'storniert' : i.paidAt ? 'bezahlt' : 'offen'}</button>`).join('') || '<p class="hint">Keine Rechnungen.</p>';
+}
+$('#custSearch').addEventListener('input', showCustList);
+$('#custRows').addEventListener('click', e => { const b = e.target.closest('[data-cid]'); if (b) showCustomer(customers.find(c => c.id === b.dataset.cid)); });
+$('#btnCustBack').onclick = showCustList;
+$('#custEvents').addEventListener('click', e => { const b = e.target.closest('[data-eid]'); if (b) { $('#dlgCustomers').close(); openDetail(b.dataset.eid); } });
+$('#custInvoices').addEventListener('click', async e => {
+  const b = e.target.closest('[data-inv]'); if (!b) return;
+  try { const inv = (await invApi('GET', b.dataset.inv)).invoice; $('#dlgCustomers').close(); openInvoice(inv, null, 'list'); } catch (err) { alert(err.message); }
+});
+cf.addEventListener('submit', async e => {
+  e.preventDefault(); if (!custCur) return;
+  try {
+    const r = await api('PUT', '/api/customers/' + encodeURIComponent(custCur.id), { name: cf.name.value, phone: cf.phone.value, email: cf.email.value, note: cf.note.value, addresses: cf.addresses.value.split('\n') });
+    Object.assign(custCur, r.customer); await loadCustomers(); showCustomer(customers.find(c => c.id === custCur.id) || custCur);
+  } catch (err) { $('#custError').textContent = err.message; $('#custError').hidden = false; }
+});
+$('#btnCustDelete').onclick = async () => {
+  if (!custCur || !confirm(`${custCur.name} aus der Kartei löschen? Termine und Rechnungen bleiben unverändert. Beim nächsten Speichern eines Termins mit diesem Kunden wird er wieder angelegt.`)) return;
+  try { await api('DELETE', '/api/customers/' + encodeURIComponent(custCur.id)); await loadCustomers(); showCustList(); }
+  catch (err) { $('#custError').textContent = err.message; $('#custError').hidden = false; }
+};
+$('#btnCustNewEvent').onclick = () => {
+  if (!custCur) return; const c = custCur;
+  $('#dlgCustomers').close();
+  openForm(null, { customer: c.name, phone: c.phone, address: c.addresses.at(-1) || '' });
+};
+$('#btnCustomers').onclick = openCustomers;
+$('#btnCustSide').onclick = openCustomers;
+$('#btnCustClose').onclick = () => $('#dlgCustomers').close();
 /* ---------- Urlaub und Krankenstand ---------- */
 const af = $('#formAbsence');
 async function openAbsences() {

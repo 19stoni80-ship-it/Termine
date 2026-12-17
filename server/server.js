@@ -21,7 +21,7 @@ fs.mkdirSync(VIDEO_DIR, { recursive: true });
 fs.mkdirSync(INVOICE_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {}, customers: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -255,6 +255,7 @@ async function handle(req, res) {
       // Reserviert/Fix dürfen nur Admins setzen bzw. bestätigen
       if (!isAdmin) ev.status = db.events[id]?.status || '';
       if (!canSee(ev, me)) fail(403, 'Du kannst nur Termine speichern, bei denen du selbst eingeteilt bist.');
+      linkCustomer(ev, db.events[id]);
       db.events[id] = ev; save();
       return send(res, 200, { event: ev });
     }
@@ -480,6 +481,42 @@ async function handle(req, res) {
     }
     fail(404, 'Nicht gefunden');
   }
+  /* Kundenkartei: nur Admins */
+  if (p === '/api/customers' || p.startsWith('/api/customers/')) {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    if (p === '/api/customers' && m === 'GET') {
+      const stats = {};
+      for (const ev of Object.values(db.events)) if (ev.customerId) {
+        const st = stats[ev.customerId] ||= { events: 0, last: '' };
+        st.events++; if (ev.date > st.last) st.last = ev.date;
+      }
+      const invs = {};
+      for (const inv of Object.values(db.invoices)) {
+        const cid = db.events[inv.eventId]?.customerId; if (!cid || !inv.no) continue;
+        (invs[cid] ||= []).push({ id: inv.id, no: inv.no, grossC: inv.grossC, status: inv.status, paidAt: inv.paidAt || null, cancelled: !!inv.cancelledBy, kind: inv.kind });
+      }
+      return send(res, 200, { customers: Object.values(db.customers).map(c => ({ ...c, ...(stats[c.id] || { events: 0, last: '' }), invoices: invs[c.id] || [] })) });
+    }
+    const id = decodeURIComponent(p.slice('/api/customers/'.length));
+    if (!Object.hasOwn(db.customers, id)) fail(404, 'Kunde nicht gefunden');
+    const c = db.customers[id];
+    if (m === 'PUT') {
+      const b = await readJson(req);
+      const name = String(b.name ?? c.name).replace(/\s+/g, ' ').trim();
+      if (!name) fail(400, 'Bitte einen Namen eintragen.');
+      c.name = name.slice(0, 200);
+      for (const k of ['phone', 'email', 'note']) if (k in b) c[k] = String(b[k] || '').trim().slice(0, k === 'note' ? 1000 : 120);
+      if (Array.isArray(b.addresses)) c.addresses = b.addresses.map(a => String(a || '').trim().slice(0, 300)).filter(Boolean).slice(0, 20);
+      c.updated = now(); save();
+      return send(res, 200, { customer: c });
+    }
+    if (m === 'DELETE') {
+      delete db.customers[id];
+      for (const ev of Object.values(db.events)) if (ev.customerId === id) delete ev.customerId;
+      save();
+      return send(res, 200, {});
+    }
+  }
   if (p === '/api/types' || p.startsWith('/api/types/')) {
     const cfg = typesCfg();
     const out = () => ({ items: cfg.items, counts: isAdmin ? typeCounts() : undefined });
@@ -672,6 +709,36 @@ const COMPANY_KEYS = ['name', 'street', 'city', 'phone', 'email', 'web', 'uid', 
 const OFFER_KEYS = ['date', 'subject', 'salutation', 'customer', 'addressLines', 'intro', 'closing', 'jobDate', 'jobMode', 'jobFrom', 'jobTo', 'jobDates', 'jobTime', 'places'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && k in o).map(k => [k, o[k]]));
 // Nur bekannte Felder, nur Text, begrenzte Länge
+/* ---------- Kundenkartei ---------- */
+// Füllt sich aus den Terminen: gleicher Name und keine widersprüchliche Telefonnummer = gleicher Kunde
+const NO_CARD_TYPES = ['wlb', 'dove'];
+const normName = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const digits = s => String(s || '').replace(/\D/g, '').replace(/^(00)?43/, '0');
+function linkCustomer(ev, old) {
+  if (!db.customers || typeof db.customers !== 'object') db.customers = {};
+  delete ev.customerId;
+  const name = String(ev.customer || '').trim();
+  if (!name || NO_CARD_TYPES.includes(ev.type)) return;
+  const n = normName(name), ph = digits(ev.phone);
+  let c = old?.customerId && Object.hasOwn(db.customers, old.customerId) && normName(db.customers[old.customerId].name) === n ? db.customers[old.customerId] : null;
+  if (!c) c = Object.values(db.customers).find(x => normName(x.name) === n && (!ph || !x.phone || digits(x.phone) === ph));
+  if (!c) { c = { id: newId(), name: name.slice(0, 200), phone: '', email: '', note: '', addresses: [], created: now() }; db.customers[c.id] = c; }
+  if (!c.phone && ev.phone) c.phone = String(ev.phone).slice(0, 60);
+  for (const a of [ev.address, ev.fromAddress, ev.toAddress]) {
+    const t = String(a || '').trim();
+    if (t && !c.addresses.some(x => x.toLowerCase() === t.toLowerCase())) c.addresses.push(t.slice(0, 300));
+  }
+  if (c.addresses.length > 20) c.addresses = c.addresses.slice(-20);
+  c.updated = now();
+  ev.customerId = c.id;
+}
+// Einmalig: vorhandene Termine in die Kartei übernehmen
+function initCustomers() {
+  if (db.customersInit) return;
+  db.customers = db.customers || {};
+  for (const ev of Object.values(db.events).sort((a, b) => (a.created || 0) - (b.created || 0))) linkCustomer(ev, ev);
+  db.customersInit = true; save();
+}
 /* ---------- Terminarten ---------- */
 const BUILTIN_TYPES = { uebersiedlung: 'Übersiedlung', transport: 'Transport', hv: 'HV aufstellen', punsch: 'Punschlieferungen', raeumung: 'Räumungen',
   besichtigung: 'Besichtigung', dove: 'Dove Tour', wahlplakat: 'Wahlplakatständer', wlb: 'WLB', angebot: 'Angebot schreiben', lager: 'Lager' };
@@ -908,6 +975,7 @@ function removePhoto(id) {
   fs.rmSync(path.join(PHOTO_DIR, id + '.jpg'), { force: true });
 }
 
+initCustomers();
 http.createServer((req, res) => {
   handle(req, res).catch(err => {
     if (!err.status) console.error(err);

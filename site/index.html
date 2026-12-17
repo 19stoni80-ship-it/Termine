@@ -42,6 +42,8 @@
     <h4>Mitarbeiter</h4>
     <div id="peopleLegend"></div>
     <button type="button" id="btnAbsSide" class="abs-side">🌴 Urlaub und Krankenstand</button>
+    <button type="button" id="btnCustSide" class="abs-side" hidden>📇 Kundenkartei</button>
+    <datalist id="custList"></datalist>
   </aside>
   <main>
     <h2 id="rangeTitle"></h2>
@@ -192,6 +194,7 @@
         <button type="button" data-pane="paneAccount"><span>👤</span> Konto</button>
         <button type="button" data-pane="paneUsers" data-admin><span>👥</span> Mitarbeiter</button>
         <button type="button" data-pane="paneTypes" data-admin><span>🏷️</span> Terminarten</button>
+        <button type="button" data-pane="paneCustomers" data-admin><span>📇</span> Kundenkartei</button>
         <button type="button" data-pane="paneCompany" data-admin><span>🏢</span> Firmendaten</button>
         <button type="button" data-pane="paneRates" data-admin><span>💶</span> Kalkulation</button>
         <button type="button" data-pane="invoiceCfgBox" data-admin><span>🧾</span> Rechnungen</button>
@@ -223,6 +226,12 @@
           <h4 class="set-title"><span class="set-ico">🏷️</span> Terminarten <span class="lock">🔒 nur Admins</span></h4>
           <p class="hint">Eigene Terminarten anlegen, Name, Farbe und Reihenfolge ändern oder Arten löschen. Bestehende Termine bleiben beim Löschen erhalten. Änderungen gelten für alle in der Firma.</p>
           <button type="button" id="btnTypes" class="primary">Terminarten verwalten</button>
+        </section>
+
+        <section class="set-card" id="paneCustomers" data-admin>
+          <h4 class="set-title"><span class="set-ico">📇</span> Kundenkartei <span class="lock">🔒 nur Admins</span></h4>
+          <p class="hint">Alle Kunden mit Telefon, Adressen, Terminen und Rechnungen. Die Kartei füllt sich aus den Terminen von selbst. Beim Eintippen eines Kunden schlägt die App bekannte Kunden vor.</p>
+          <button type="button" id="btnCustomers" class="primary">Kundenkartei öffnen</button>
         </section>
 
         <section class="set-card" id="paneCompany" data-admin>
@@ -486,6 +495,37 @@
 </dialog>
 
 <!-- Mitarbeiter verwalten -->
+<dialog id="dlgCustomers" class="cust-dialog">
+  <div id="custListView">
+    <h3>Kundenkartei</h3>
+    <input type="search" id="custSearch" placeholder="Suchen nach Name, Telefon oder Adresse" autocomplete="off">
+    <p class="hint" id="custCount"></p>
+    <div id="custRows" class="cust-rows"></div>
+  </div>
+  <form id="formCustomer" class="cust-detail" hidden>
+    <button type="button" id="btnCustBack" class="link-btn">‹ Zurück zur Liste</button>
+    <label>Name<input name="name" maxlength="200" required autocomplete="off"></label>
+    <div class="abs-row">
+      <label>Telefon<input name="phone" type="tel" maxlength="120" autocomplete="off"></label>
+      <label>E-Mail<input name="email" type="email" maxlength="120" autocomplete="off"></label>
+    </div>
+    <label>Adressen (eine pro Zeile)<textarea name="addresses" rows="3"></textarea></label>
+    <label>Notiz<textarea name="note" rows="2" maxlength="1000"></textarea></label>
+    <p id="custError" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="btnCustDelete" class="danger">Aus Kartei löschen</button>
+      <button type="button" id="btnCustNewEvent">+ Neuer Termin</button>
+      <span class="spacer"></span>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+    <h4 class="abs-h">Termine</h4>
+    <div id="custEvents" class="cust-sub"></div>
+    <h4 class="abs-h">Rechnungen</h4>
+    <div id="custInvoices" class="cust-sub"></div>
+  </form>
+  <div class="actions"><span class="spacer"></span><button type="button" id="btnCustClose">Schließen</button></div>
+</dialog>
+
 <dialog id="dlgAbsences" class="abs-dialog">
   <h3>Urlaub und Krankenstand</h3>
   <form id="formAbsence" class="abs-form">
