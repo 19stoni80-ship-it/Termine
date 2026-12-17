@@ -1059,7 +1059,7 @@ $('#btnDetailDelete').onclick = async () => {
     $('#dlgDetail').close(); $('#dlgDelete').showModal();
     return;
   }
-  if (!confirm(`Diesen Termin wirklich löschen?\n${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}` + visitWarning(ev.id) + followWarning(ev.id))) return;
+  if (!confirm(`Diesen Termin wirklich löschen?\n${typeById(ev.type).name}: ${eventTitle(ev)}, ${parseDate(ev.date).toLocaleDateString('de-AT')}` + visitWarning(ev.id) + followWarning(ev.id) + protoWarning(ev.id))) return;
   try { await deleteEvents([ev.id]); $('#dlgDetail').close(); }
   catch (err) { alert('Löschen hat nicht geklappt: ' + err.message); }
 };
@@ -1260,12 +1260,17 @@ $('#btnCustomers').onclick = openCustomers;
 $('#btnCustSide').onclick = openCustomers;
 $('#btnCustClose').onclick = () => $('#dlgCustomers').close();
 /* ---------- Übergabeprotokoll mit Unterschrift ---------- */
-let protoEv = null, protoCur = null, sigDirty = false;
+let protoEv = null, protoCur = null, sigDirty = false, sigLen = 0;
 const pf = $('#formProto'), sig = $('#sigPad'), sg = sig.getContext('2d');
+// Warnung beim Löschen: das unterschriebene Protokoll bleibt am Server, ist danach aber nur noch für Admins abrufbar
+const protoWarning = id => protoEv?.id === id && protoCur ? '\n\nAchtung: Zu diesem Termin gibt es ein unterschriebenes Übergabeprotokoll. Lade es vorher als PDF herunter.' : '';
 async function renderProtoBox(ev) {
   protoEv = ev;
-  try { protoCur = (await api('GET', `/api/events/${encodeURIComponent(ev.id)}/protocol`)).protocol; } catch { protoCur = null; }
+  let loadErr = '';
+  try { protoCur = (await api('GET', `/api/events/${encodeURIComponent(ev.id)}/protocol`)).protocol; } catch (err) { protoCur = null; loadErr = err.message; }
   const box = $('#protoBox'); if (!box || detailId !== ev.id) return;
+  // ohne sichere Auskunft keinen Knopf, sonst unterschreibt der Kunde vielleicht ein zweites Mal umsonst
+  if (loadErr) { box.innerHTML = `<div class="d-title">✍️ Übergabeprotokoll</div><p class="error">Protokoll konnte nicht geladen werden: ${esc(loadErr)}</p>`; return; }
   const at = t => new Date(t).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' });
   box.innerHTML = `<div class="d-title">✍️ Übergabeprotokoll</div>` + (protoCur
     ? `<p class="proto-ok">✅ Unterschrieben von <b>${esc(protoCur.customerName)}</b>, ${esc(at(protoCur.signedAt))}${protoCur.noDamage ? '' : ' · <b class="warn">Schäden vermerkt</b>'}</p>
@@ -1280,34 +1285,40 @@ $('#detailBody').addEventListener('click', async e => {
     try { await api('DELETE', `/api/events/${encodeURIComponent(protoEv.id)}/protocol`); renderProtoBox(protoEv); } catch (err) { alert(err.message); }
   }
 });
-function sigReset() { sg.fillStyle = '#fff'; sg.fillRect(0, 0, sig.width, sig.height); sg.strokeStyle = '#1b1f24'; sg.lineWidth = 4; sg.lineCap = sg.lineJoin = 'round'; sigDirty = false; }
+function sigReset() { sg.fillStyle = '#fff'; sg.fillRect(0, 0, sig.width, sig.height); sg.strokeStyle = '#1b1f24'; sg.lineWidth = 4; sg.lineCap = sg.lineJoin = 'round'; sigDirty = false; sigLen = 0; }
 function openProto(ev) {
-  pf.reset(); $('#protoDamWrap').hidden = true; $('#protoError').hidden = true; sigReset();
+  pf.reset(); $('#protoDamWrap').hidden = true; $('#protoError').hidden = true; sigReset(); syncProtoLabels();
   pf.customerName.value = ev.customer && !typeById(ev.type).fixedCustomer ? ev.customer : '';
   $('#protoWhat').textContent = `${typeById(ev.type).name}, ${fmtLong(parseDate(ev.date))}${ev.customer ? ', ' + ev.customer : ''}`;
   $('#dlgDetail').close(); $('#dlgProto').showModal();
 }
-pf.noDamage.addEventListener('change', () => { $('#protoDamWrap').hidden = pf.noDamage.checked; });
+function syncProtoLabels() { $('#protoRemLabel').textContent = pf.complete.checked ? 'Anmerkungen (freiwillig)' : 'Welche Arbeiten sind noch offen? (Pflicht)'; }
+pf.noDamage.addEventListener('change', () => { $('#protoDamWrap').hidden = pf.noDamage.checked; if (pf.noDamage.checked) pf.damages.value = ''; });
+pf.complete.addEventListener('change', syncProtoLabels);
 { // Unterschrift mit Finger, Stift oder Maus
-  let drawing = false;
+  let drawing = false, last = null;
   const pos = e => { const r = sig.getBoundingClientRect(); return [(e.clientX - r.left) * sig.width / r.width, (e.clientY - r.top) * sig.height / r.height]; };
-  sig.addEventListener('pointerdown', e => { drawing = true; sig.setPointerCapture(e.pointerId); const [x, y] = pos(e); sg.beginPath(); sg.moveTo(x, y); sg.lineTo(x + 0.1, y); sg.stroke(); sigDirty = true; e.preventDefault(); });
-  sig.addEventListener('pointermove', e => { if (!drawing) return; const [x, y] = pos(e); sg.lineTo(x, y); sg.stroke(); e.preventDefault(); });
+  sig.addEventListener('pointerdown', e => { drawing = true; sig.setPointerCapture(e.pointerId); const [x, y] = pos(e); last = [x, y]; sg.beginPath(); sg.moveTo(x, y); sg.lineTo(x + 0.1, y); sg.stroke(); sigDirty = true; e.preventDefault(); });
+  sig.addEventListener('pointermove', e => { if (!drawing) return; const [x, y] = pos(e); sigLen += Math.hypot(x - last[0], y - last[1]); last = [x, y]; sg.lineTo(x, y); sg.stroke(); e.preventDefault(); });
   const up = () => { drawing = false; };
   sig.addEventListener('pointerup', up); sig.addEventListener('pointercancel', up);
 }
 $('#btnSigClear').onclick = sigReset;
-$('#btnProtoCancel').onclick = () => { $('#dlgProto').close(); if (protoEv) openDetail(protoEv.id); };
+// Abbrechen, Esc oder Zurück: eine schon geleistete Unterschrift nicht ohne Rückfrage verwerfen
+const protoLeaveOk = () => !sigDirty || confirm('Die Unterschrift ist noch nicht gespeichert. Wirklich abbrechen?');
+$('#btnProtoCancel').onclick = () => { if (!protoLeaveOk()) return; $('#dlgProto').close(); if (protoEv) openDetail(protoEv.id); };
+$('#dlgProto').addEventListener('cancel', e => { if (!protoLeaveOk()) e.preventDefault(); });
 pf.addEventListener('submit', async e => {
   e.preventDefault();
   const err = m => { $('#protoError').textContent = m; $('#protoError').hidden = false; };
   if (!pf.noDamage.checked && !pf.damages.value.trim()) return err('Bitte die Schäden beschreiben oder „keine Schäden“ ankreuzen.');
-  if (!sigDirty) return err('Bitte unterschreiben lassen.');
+  if (!pf.complete.checked && !pf.remarks.value.trim()) return err('Bitte eintragen, welche Arbeiten noch offen sind.');
+  if (!sigDirty || sigLen < 120) return err('Bitte richtig unterschreiben lassen (ein Punkt oder kurzer Strich reicht nicht).');
   const btn = pf.querySelector('button[type=submit]'); btn.disabled = true;
   try {
     await api('POST', `/api/events/${encodeURIComponent(protoEv.id)}/protocol`, { complete: pf.complete.checked, noDamage: pf.noDamage.checked,
       damages: pf.damages.value, remarks: pf.remarks.value, customerName: pf.customerName.value, signature: sig.toDataURL('image/jpeg', 0.8) });
-    $('#dlgProto').close(); openDetail(protoEv.id);
+    sigDirty = false; $('#dlgProto').close(); openDetail(protoEv.id);
   } catch (ex) { err(ex.message); }
   finally { btn.disabled = false; }
 });
@@ -1319,8 +1330,11 @@ async function buildProtocolPdf(pr) {
   d.text(R, 80 * k, [co.street, co.city].filter(Boolean).join(' · '), { size: 8, color: '#6b7264', align: 'right' });
   d.text(R, 98 * k, [co.phone, co.email, co.web].filter(Boolean).join(' · '), { size: 8, color: '#6b7264', align: 'right' });
   let y = 205;
+  const foot = () => { d.line(L, 790, R, 790); d.text(d.W / 2, 803, [co.name, co.street, co.city, co.phone && `Tel. ${co.phone}`, co.email, co.web].filter(Boolean).join(' · '), { size: 7.5, color: grey, align: 'center' }); };
+  // Seitenumbruch: lange Texte laufen auf Folgeseiten weiter
+  const need = h => { if (y + h > 770) { foot(); d.addPage(); y = 60; d.text(L, 40, 'Übergabeprotokoll · Fortsetzung', { size: 9, color: grey }); } };
   d.text(L, y, 'Übergabeprotokoll', { font: 'F2', size: 18 }); y += 28;
-  const ev = pr.event, row = (label, value) => { if (!value) return; d.text(L, y, label, { size: 9, color: grey }); for (const s of d.wrap(value, R - L - 120, 'F1', 10.5)) { d.text(L + 120, y, s, { size: 10.5 }); y += 15; } y += 3; };
+  const ev = pr.event, row = (label, value) => { if (!value) return; need(15); d.text(L, y, label, { size: 9, color: grey }); for (const s of d.wrap(value, R - L - 120, 'F1', 10.5)) { need(15); d.text(L + 120, y, s, { size: 10.5 }); y += 15; } y += 3; };
   row('Leistung', typeById(ev.type).name);
   row('Datum', `${fmtLong(parseDate(ev.date))}, ${ev.start} – ${ev.end} Uhr`);
   row('Kunde', ev.customer);
@@ -1328,13 +1342,15 @@ async function buildProtocolPdf(pr) {
   row('Nach', ev.toAddress);
   row('Team', (pr.team || []).join(', '));
   y += 8; d.line(L, y, R, y); y += 22;
-  const check = (ok, text) => { d.rect(L, y - 10, 12, 12, ok ? green : '#c9d0d6'); if (ok) d.text(L + 6, y, '✓'.replace('✓', 'x'), { font: 'F2', size: 9, color: '#ffffff', align: 'center' }); for (const s of d.wrap(text, R - L - 24, 'F1', 10.5)) { d.text(L + 22, y, s, { size: 10.5 }); y += 15; } y += 6; };
-  check(pr.complete, 'Alle Arbeiten sind erledigt und alles wurde ordnungsgemäß übergeben.');
-  check(pr.noDamage, 'Es sind keine Schäden entstanden.');
-  const block = (title, text) => { if (!text) return; y += 4; d.text(L, y, title, { font: 'F2', size: 10.5 }); y += 16; for (const s of d.wrap(text, R - L, 'F1', 10.5)) { d.text(L, y, s, { size: 10.5 }); y += 15; } y += 6; };
-  block('Schäden', pr.damages);
-  block('Anmerkungen', pr.remarks);
-  y = Math.max(y + 20, 560);
+  // klare Aussage statt leerem Kästchen: grün = in Ordnung, rot = Hinweis
+  const check = (ok, okText, badText) => { need(20); d.rect(L, y - 10, 12, 12, ok ? green : '#c0392b'); d.text(L + 6, y - 0.5, ok ? 'x' : '!', { font: 'F2', size: 9, color: '#ffffff', align: 'center' }); for (const s of d.wrap(ok ? okText : badText, R - L - 24, 'F1', 10.5)) { d.text(L + 22, y, s, { size: 10.5 }); y += 15; } y += 6; };
+  check(pr.complete, 'Alle Arbeiten sind erledigt und alles wurde ordnungsgemäß übergeben.', 'Es sind noch Arbeiten offen, siehe unten.');
+  check(pr.noDamage, 'Es sind keine Schäden entstanden.', 'Es sind Schäden entstanden, siehe unten.');
+  const block = (title, text) => { if (!text) return; need(36); y += 4; d.text(L, y, title, { font: 'F2', size: 10.5 }); y += 16; for (const s of d.wrap(text, R - L, 'F1', 10.5)) { need(15); d.text(L, y, s, { size: 10.5 }); y += 15; } y += 6; };
+  if (!pr.noDamage) block('Schäden', pr.damages);
+  block(pr.complete ? 'Anmerkungen' : 'Offene Arbeiten und Anmerkungen', pr.remarks);
+  y = Math.max(y + 20, d.pages.length > 1 ? y + 20 : 560);
+  need(130); // Unterschriftsblock zusammenhalten
   d.text(L, y - 6, 'Unterschrift', { size: 9, color: grey });
   if (pr.signature) {
     const raw = atob(pr.signature.split(',')[1]), bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
@@ -1343,8 +1359,8 @@ async function buildProtocolPdf(pr) {
   y += 84; d.line(L, y, L + 240, y, '#1b1f24', 0.8); y += 14;
   d.text(L, y, `${pr.customerName}, ${new Date(pr.signedAt).toLocaleString('de-AT', { dateStyle: 'medium', timeStyle: 'short' })}`, { size: 9, color: grey });
   d.text(R, y, `Aufgenommen von ${pr.by}`, { size: 9, color: grey, align: 'right' });
-  d.line(L, 790, R, 790);
-  d.text(d.W / 2, 803, [co.name, co.street, co.city, co.phone && `Tel. ${co.phone}`, co.email, co.web].filter(Boolean).join(' · '), { size: 7.5, color: grey, align: 'center' });
+  foot();
+  if (d.pages.length > 1) d.pages.forEach((pg, i) => { d.cur = pg; d.text(R, 826, `Seite ${i + 1} von ${d.pages.length}`, { size: 7.5, color: grey, align: 'right' }); });
   return d.bytes();
 }
 /* ---------- Arbeitszeiten ---------- */

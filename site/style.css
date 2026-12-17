@@ -603,3 +603,6 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 .proto-ok { margin: 0 0 8px; }
 .proto-ok .warn { color: var(--danger); }
 #protoDamWrap[hidden] { display: none; }
+.proto-dialog .check { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
+.proto-dialog .check input { flex: none; margin-top: 3px; }
+.proto-dialog .actions { flex-wrap: wrap; justify-content: flex-end; }

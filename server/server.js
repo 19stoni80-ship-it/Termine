@@ -258,9 +258,14 @@ async function handle(req, res) {
      nur Admins können es löschen, damit es neu gemacht werden kann. */
   if ((r = p.match(/^\/api\/events\/([\w-]{1,80})\/protocol$/))) {
     if (!db.protocols || typeof db.protocols !== 'object') db.protocols = {};
-    const ev = db.events[r[1]];
+    const eid = r[1], ev = db.events[eid];
+    const file = path.join(PROTO_DIR, eid + '.jpg');
+    // Termin gelöscht: das Protokoll bleibt erhalten und für Admins abrufbar
+    if (!ev && m === 'GET' && isAdmin && db.protocols[eid]) {
+      let signature = ''; try { signature = 'data:image/jpeg;base64,' + fs.readFileSync(file).toString('base64'); } catch {}
+      return send(res, 200, { protocol: { ...db.protocols[eid], signature } });
+    }
     if (!ev || !canSee(ev, me)) fail(404, 'Termin nicht gefunden');
-    const file = path.join(PROTO_DIR, ev.id + '.jpg');
     if (m === 'GET') {
       const pr = db.protocols[ev.id];
       if (!pr) return send(res, 200, { protocol: null });
@@ -282,7 +287,9 @@ async function handle(req, res) {
         event: { type: ev.type, date: ev.date, start: ev.start, end: ev.end, customer: ev.customer || '', address: ev.address || '', fromAddress: ev.fromAddress || '', toAddress: ev.toAddress || '' },
         company: (({ name, street, city, phone, email, web }) => ({ name, street, city, phone, email, web }))(companyNow()),
       };
+      if (pr.noDamage) pr.damages = ''; // kein Widerspruch im Protokoll
       if (!pr.noDamage && !pr.damages) fail(400, 'Bitte die Schäden beschreiben oder „Keine Schäden“ ankreuzen.');
+      if (!pr.complete && !pr.remarks) fail(400, 'Bitte in den Anmerkungen eintragen, welche Arbeiten noch offen sind.');
       fs.writeFileSync(file + '.tmp', sig); fs.renameSync(file + '.tmp', file);
       db.protocols[ev.id] = pr; saveNow();
       return send(res, 201, { protocol: { ...pr, signature: b.signature } });
