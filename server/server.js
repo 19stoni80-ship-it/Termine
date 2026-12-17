@@ -239,6 +239,8 @@ async function handle(req, res) {
     const u = db.users.find(x => x.id === r[1]); if (!u) fail(404, 'Unbekannt');
     if (u.id === me.id) fail(400, 'Du kannst dich nicht selbst löschen');
     db.users = db.users.filter(x => x.id !== u.id);
+    // Abwesenheiten (auch Krankenstand) der gelöschten Person mitlöschen
+    for (const [k, a] of Object.entries(db.absences || {})) if (a.person === u.name) delete db.absences[k];
     endSessionsOf(u.id); save();
     // Termine behalten den Namen als Text, damit nichts verloren geht
     return send(res, 200, {});
@@ -463,12 +465,17 @@ async function handle(req, res) {
       const b = await readJson(req);
       const person = isAdmin ? String(b.person || '').trim() : me.name;
       if (!db.users.some(u => u.name === person)) fail(400, 'Bitte einen Mitarbeiter wählen.');
-      const iso = /^\d{4}-\d{2}-\d{2}$/;
-      if (!iso.test(b.from || '') || !iso.test(b.to || '') || isNaN(Date.parse(b.from)) || isNaN(Date.parse(b.to))) fail(400, 'Bitte Von und Bis eintragen.');
+      // nur echte Kalendertage als Text (kein Array, kein 31. Februar)
+      const day = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v;
+      if (!day(b.from) || !day(b.to)) fail(400, 'Bitte Von und Bis eintragen.');
       if (b.to < b.from) fail(400, '„Bis“ darf nicht vor „Von“ liegen.');
       if ((Date.parse(b.to) - Date.parse(b.from)) / 864e5 > 366) fail(400, 'Höchstens ein Jahr auf einmal.');
       const kind = ['urlaub', 'krank', 'sonstiges'].includes(b.kind) ? b.kind : fail(400, 'Bitte die Art wählen.');
-      const a = { id: newId(), person, from: b.from, to: b.to, kind, note: String(b.note || '').slice(0, 200), by: me.name, created: now() };
+      if (b.note != null && typeof b.note !== 'string') fail(400, 'Bemerkung ungültig');
+      // gleiche Person, gleiche Art, überlappender Zeitraum: doppelt. Urlaub, der in Krankenstand übergeht, bleibt erlaubt.
+      const dup = Object.values(db.absences).find(x => x.person === person && x.kind === kind && x.from <= b.to && x.to >= b.from);
+      if (dup) fail(409, `Für ${person} ist in diesem Zeitraum schon ${({ urlaub: 'Urlaub', krank: 'Krankenstand', sonstiges: 'eine Abwesenheit' })[kind]} eingetragen (${dup.from} bis ${dup.to}).`);
+      const a = { id: newId(), person, from: b.from, to: b.to, kind, note: (b.note || '').trim().slice(0, 200), by: me.name, created: now() };
       db.absences[a.id] = a; save();
       return send(res, 201, { absence: a });
     }
