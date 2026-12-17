@@ -1,4 +1,4 @@
-const CACHE = 'termine-v52';
+const CACHE = 'termine-v53';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'pdf.js', 'qr.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'logo-header.png', 'favicon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
@@ -26,7 +26,7 @@ self.addEventListener('push', e => {
   let m = {};
   try { m = e.data ? e.data.json() : {}; } catch { m = { title: 'Termine', body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(m.title || 'Termine', {
-    body: m.body || '', tag: m.tag || undefined, icon: 'icon-192.png', badge: 'icon-192.png', data: { url: m.url || './' } }));
+    body: m.body || '', tag: m.tag || undefined, renotify: !!m.tag, icon: 'icon-192.png', badge: 'icon-192.png', data: { url: m.url || './' } }));
 });
 // Tippen öffnet die App, bei einem einzelnen Termin direkt diesen Termin
 self.addEventListener('notificationclick', e => {

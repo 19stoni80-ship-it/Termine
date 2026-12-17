@@ -164,7 +164,8 @@ async function loadAll() {
   settings.people = users.filter(x => x.active).map(x => x.name);
   settings.me = me.name;
   events = e.events;
-  cacheData(); refreshSelects(); render(); checkReminders(); openFromHash();
+  cacheData(); refreshSelects(); render(); checkReminders(); openFromHash(true);
+  if (pushChecked !== me.id) { pushChecked = me.id; pushCheck(); } // je angemeldeter Person einmal prüfen
 }
 const anyDialogOpen = () => !!document.querySelector('dialog[open]');
 setInterval(() => { if (me && !document.hidden && !anyDialogOpen()) loadAll().catch(() => {}); }, 30000);
@@ -1760,7 +1761,16 @@ async function start() {
 const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-let pushOn = store.get('pushOn', false);
+let pushOn = store.get('pushOn', false), pushChecked = '';
+// Beim Start und in den Einstellungen am Server nachfragen, ob dieses Gerät noch angemeldet ist (z. B. nach Ablauf beim Push-Dienst
+// oder wenn vorher eine andere Person hier angemeldet war)
+async function pushCheck() {
+  if (!me || !pushSupported() || Notification.permission === 'denied') return pushOn;
+  let active = false;
+  try { const sub = await pushSub(); if (sub) active = (await api('POST', '/api/push/status', { endpoint: sub.endpoint })).active; } catch { return pushOn; }
+  pushOn = active; store.set('pushOn', active);
+  return active;
+}
 async function pushSub() { const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('Service Worker nicht bereit')), 3000))]); return reg.pushManager.getSubscription(); }
 async function updateNotifyButton() {
   const b = $('#btnNotify');
@@ -1768,9 +1778,7 @@ async function updateNotifyButton() {
   $('#btnPushTest').hidden = $('#btnPushOff').hidden = true;
   if (!pushSupported()) { b.disabled = true; b.textContent = isIos && !isStandalone ? 'Zuerst zum Home-Bildschirm hinzufügen' : 'Benachrichtigungen werden hier nicht unterstützt'; return; }
   if (Notification.permission === 'denied') { b.disabled = true; b.textContent = 'Benachrichtigungen sind blockiert (in den Browser-Einstellungen erlauben)'; return; }
-  let active = false;
-  try { const sub = await pushSub(); if (sub) active = (await api('POST', '/api/push/status', { endpoint: sub.endpoint })).active; } catch {}
-  pushOn = active; store.set('pushOn', active);
+  const active = await pushCheck();
   b.disabled = active; b.textContent = active ? '✓ Benachrichtigungen auf diesem Gerät aktiv' : 'Benachrichtigungen erlauben';
   $('#btnPushTest').hidden = $('#btnPushOff').hidden = !active;
 }
@@ -1784,6 +1792,7 @@ $('#btnNotify').onclick = async () => {
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
     await api('POST', '/api/push/subscribe', { subscription: sub.toJSON() });
+    pushOn = true; store.set('pushOn', true);
     await syncPushPrefs();
   } catch (err) { alert('Benachrichtigungen konnten nicht eingeschaltet werden: ' + err.message); }
   finally { updateNotifyButton(); }
@@ -1797,10 +1806,13 @@ async function pushUnsubscribe() {
   try { const sub = pushSupported() ? await pushSub() : null; if (sub) { await api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); } } catch {}
   pushOn = false; store.set('pushOn', false);
 }
-const syncPushPrefs = () => api('PUT', '/api/push/prefs', { remindDay: settings.remindDay, remindDayTime: settings.remindDayTime, remindBefore: settings.remindBefore, remindMinutes: settings.remindMinutes, onlyMine: settings.onlyMine }).catch(() => {});
+// nur von Geräten mit aktiver Benachrichtigung, sonst überschreibt ein altes Gerät die Einstellungen
+const syncPushPrefs = () => !pushOn ? Promise.resolve() : api('PUT', '/api/push/prefs', { remindDay: settings.remindDay, remindDayTime: settings.remindDayTime, remindBefore: settings.remindBefore, remindMinutes: settings.remindMinutes, onlyMine: settings.onlyMine }).catch(() => {});
 // Tippen auf eine Benachrichtigung: Termin öffnen
-function openFromHash() {
+// fresh: Termine wurden gerade neu geladen. Sonst bei unbekanntem Termin (z. B. eben erst eingeteilt) zuerst neu laden.
+function openFromHash(fresh) {
   const m = location.hash.match(/^#ev=([\w-]{1,80})$/); if (!m || !me) return;
+  if (!events.some(x => x.id === m[1]) && !fresh) { loadAll().catch(() => {}); return; }
   history.replaceState(null, '', location.pathname + location.search);
   if (events.some(x => x.id === m[1])) { anyDialogOpen() && document.querySelectorAll('dialog[open]').forEach(d => d.close()); openDetail(m[1]); }
 }

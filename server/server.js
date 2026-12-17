@@ -232,7 +232,7 @@ async function handle(req, res) {
     if (b.role === 'admin' || b.role === 'user') u.role = b.role;
     if (b.password !== undefined) {
       if (!pwOk(b.password)) fail(400, 'Startpasswort: mindestens 8 Zeichen');
-      Object.assign(u, hashPw(b.password), { mustChange: true }); endSessionsOf(u.id);
+      Object.assign(u, hashPw(b.password), { mustChange: true }); endSessionsOf(u.id); pushDropUser(u.id);
     }
     save();
     return send(res, 200, { user: publicUser(u, true) });
@@ -582,6 +582,10 @@ async function handle(req, res) {
     }
     if (p === '/api/push/status' && m === 'POST') {
       const b = await readJson(req);
+      // Gerät jetzt von einer anderen Person angemeldet: Nachrichten der vorigen Person nicht mehr an dieses Gerät
+      let drop = false;
+      for (const [k, x] of Object.entries(P.subs)) if (x.endpoint === b.endpoint && x.user !== me.id) { delete P.subs[k]; drop = true; }
+      if (drop) save();
       return send(res, 200, { active: Object.values(P.subs).some(x => x.user === me.id && x.endpoint === b.endpoint), prefs: pushPrefs(me.id) });
     }
     if (p === '/api/push/prefs' && m === 'PUT') {
@@ -991,12 +995,12 @@ function vapidAuth(endpoint) {
   const sig = crypto.sign('sha256', Buffer.from(head + '.' + claims), { key: v.priv, dsaEncoding: 'ieee-p1363' });
   return `vapid t=${head}.${claims}.${b64u(sig)}, k=${v.publicB64}`;
 }
-function pushSend(sub, msg) {
+function pushSend(sub, msg, opt = {}) {
   return new Promise(resolve => {
     let body; try { body = pushEncrypt(sub, JSON.stringify(msg)); } catch { return resolve({ ok: false, status: 'Verschlüsselung' }); }
     const u = new URL(sub.endpoint);
     const req = https.request({ hostname: u.hostname, path: u.pathname + u.search, method: 'POST', timeout: 10000, headers: {
-      'Content-Type': 'application/octet-stream', 'Content-Encoding': 'aes128gcm', 'Content-Length': body.length, TTL: '86400', Urgency: 'normal', Authorization: vapidAuth(sub.endpoint) } }, r => {
+      'Content-Type': 'application/octet-stream', 'Content-Encoding': 'aes128gcm', 'Content-Length': body.length, TTL: String(Math.max(60, Math.min(86400, Math.round(opt.ttl || 86400)))), Urgency: opt.urgency || 'normal', Authorization: vapidAuth(sub.endpoint) } }, r => {
       r.resume();
       if (r.statusCode === 404 || r.statusCode === 410) { // Abo abgelaufen: entfernen
         const P = pushStore(); for (const [k, x] of Object.entries(P.subs)) if (x.endpoint === sub.endpoint) delete P.subs[k]; save();
@@ -1008,8 +1012,15 @@ function pushSend(sub, msg) {
     req.end(body);
   });
 }
-function pushToUser(uid, msg) {
-  for (const sub of Object.values(pushStore().subs).filter(x => x.user === uid)) pushSend(sub, msg).catch(() => {});
+// Nachricht klein halten (Push-Dienste nehmen höchstens etwa 4 KB verschlüsselt)
+function pushTrim(msg) {
+  const m = { ...msg, title: String(msg.title || '').slice(0, 100), body: String(msg.body || '') };
+  while (Buffer.byteLength(JSON.stringify(m)) > 2500 && m.body.length > 20) m.body = m.body.slice(0, Math.floor(m.body.length * 0.8)).replace(/\s*\S*$/, '') + ' …';
+  return m;
+}
+function pushToUser(uid, msg, opt) {
+  msg = pushTrim(msg);
+  for (const sub of Object.values(pushStore().subs).filter(x => x.user === uid)) pushSend(sub, msg, opt).catch(() => {});
 }
 function pushDropUser(uid) { const P = pushStore(); for (const [k, x] of Object.entries(P.subs)) if (x.user === uid) delete P.subs[k]; }
 // Kurzer Text ohne Telefon, Preise oder Notiz
@@ -1019,16 +1030,26 @@ const pushPlace = ev => ev.fromAddress && ev.toAddress ? `${ev.fromAddress} → 
 const pushLine = ev => `${pushDay(ev.date)} ${ev.start}–${ev.end} · ${TYPE_LABEL(ev.type)}${pushPlace(ev) ? ' · ' + pushPlace(ev) : ''}`;
 // Änderungen sammeln (z. B. mehrtägige Aufträge) und je Person zu einer Nachricht zusammenfassen
 const pushQueue = new Map();
-function pushQueueAdd(uid, kind, ev) {
+function pushQueueAdd(uid, kind, ev, before, after) {
   const q = pushQueue.get(uid) || { items: [], timer: null };
-  q.items.push({ kind, ev });
+  q.items.push({ kind, ev, before, after });
   clearTimeout(q.timer);
   q.timer = setTimeout(() => { pushQueue.delete(uid); pushFlush(uid, q.items); }, 5000);
   pushQueue.set(uid, q);
 }
 function pushFlush(uid, items) {
-  const last = new Map(); for (const it of items) last.set(it.ev.id, it); // je Termin nur der letzte Stand
-  const list = [...last.values()].sort((a, b) => (a.ev.date + a.ev.start).localeCompare(b.ev.date + b.ev.start));
+  // je Termin ersten und letzten Stand vergleichen: neu und gleich wieder weg = nichts, neu und korrigiert = neu
+  const first = new Map(), last = new Map();
+  for (const it of items) { if (!first.has(it.ev.id)) first.set(it.ev.id, it); last.set(it.ev.id, it); }
+  const FIELDS = ['date', 'start', 'end', 'address', 'fromAddress', 'toAddress', 'branch'];
+  const merged = [];
+  for (const [id, f] of first) {
+    const l = last.get(id), wasIn = f.kind !== 'add', isIn = l.kind === 'add' || l.kind === 'change';
+    if (!wasIn && isIn) merged.push({ kind: 'add', ev: l.ev });
+    else if (wasIn && !isIn) merged.push({ kind: l.kind, ev: f.before });
+    else if (wasIn && isIn && FIELDS.some(k => (f.before[k] || '') !== (l.after[k] || ''))) merged.push({ kind: 'change', ev: l.ev });
+  }
+  const list = merged.sort((a, b) => (a.ev.date + a.ev.start).localeCompare(b.ev.date + b.ev.start));
   if (!list.length) return;
   const titles = { add: 'Neu eingeteilt', change: 'Termin geändert', remove: 'Nicht mehr eingeteilt', delete: 'Termin abgesagt' };
   const kinds = [...new Set(list.map(x => x.kind))];
@@ -1042,13 +1063,16 @@ function pushEventChange(before, after, actor) {
     if (!Object.keys(pushStore().subs).length) return;
     const team = ev => ev ? (Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person]).filter(Boolean) : [];
     const visible = (ev, u) => ev && (u.role === 'admin' || ev.status !== 'reserviert');
+    // nur heutige und künftige Termine melden, Nachträge zu alten Terminen interessieren niemanden
+    const today = viennaParts().date;
+    if (![before, after].some(ev => ev && ev.date >= today)) return;
     for (const u of db.users.filter(x => x.active !== false && x.id !== actor.id)) {
       const inB = team(before).some(n => nameKey(n) === nameKey(u.name)) && visible(before, u);
       const inA = team(after).some(n => nameKey(n) === nameKey(u.name)) && visible(after, u);
-      if (!inB && inA) pushQueueAdd(u.id, 'add', after);
-      else if (inB && !after) pushQueueAdd(u.id, 'delete', before);
-      else if (inB && !inA) pushQueueAdd(u.id, 'remove', before);
-      else if (inB && inA && ['date', 'start', 'end', 'address', 'fromAddress', 'toAddress', 'branch'].some(k => (before[k] || '') !== (after[k] || ''))) pushQueueAdd(u.id, 'change', after);
+      if (!inB && inA) pushQueueAdd(u.id, 'add', after, before, after);
+      else if (inB && !after) pushQueueAdd(u.id, 'delete', before, before, after);
+      else if (inB && !inA) pushQueueAdd(u.id, 'remove', before, before, after);
+      else if (inB && inA && ['date', 'start', 'end', 'address', 'fromAddress', 'toAddress', 'branch'].some(k => (before[k] || '') !== (after[k] || ''))) pushQueueAdd(u.id, 'change', after, before, after);
     }
   } catch (err) { console.error('Push:', err.message); } // ein Push-Fehler darf das Speichern nie stören
 }
@@ -1081,7 +1105,8 @@ function pushReminders() {
         const start = +ev.start.slice(0, 2) * 60 + +ev.start.slice(3), key = `${uid}|before|${ev.id}|${ev.date}T${ev.start}`;
         if (start > nowV.min && start - nowV.min <= pr.remindMinutes && !P.sent[key]) {
           P.sent[key] = Date.now(); changed = true;
-          pushToUser(uid, { title: `In ${start - nowV.min} Min.: ${TYPE_LABEL(ev.type)}`, body: pushLine(ev), url: './#ev=' + encodeURIComponent(ev.id), tag: 'before-' + ev.id });
+          pushToUser(uid, { title: `Um ${ev.start} Uhr: ${TYPE_LABEL(ev.type)}`, body: pushLine(ev), url: './#ev=' + encodeURIComponent(ev.id), tag: 'before-' + ev.id },
+            { ttl: (start - nowV.min) * 60, urgency: 'high' }); // nach Terminbeginn ist die Erinnerung wertlos
         }
       }
     }
