@@ -228,12 +228,13 @@ function move(dir) {
 const form = $('#formEvent');
 let editingId = null;
 let linkFromVisit = null; // Besichtigung, aus der ein neuer Termin erstellt wird
+let extraCache = {}; // Zusatzfelder merken, wenn man die Terminart kurz wechselt
 
 function updateExtraFields() {
   const t = typeById(form.type.value);
   const box = form.querySelector('.extra');
-  const values = {};
-  box.querySelectorAll('[name]').forEach(el => values[el.name] = el.value);
+  box.querySelectorAll('[name]').forEach(el => extraCache[el.name] = el.value);
+  const values = extraCache;
   box.innerHTML = t.fields.map(([k, req]) => {
     const f = FIELDS[k];
     const input = f.type === 'select'
@@ -265,6 +266,7 @@ function openForm(ev, preset = {}) {
   $('#formEvent .status-field').hidden = me?.role !== 'admin'; // Reserviert/Fix nur für Admins
   renderStaff(ev ? staff(ev) : base.people);
   form.querySelector('.extra').innerHTML = '';
+  extraCache = {};
   updateExtraFields();
   form.querySelectorAll('.extra [name]').forEach(el => el.value = base[el.name] || '');
   form.querySelectorAll('.invalid').forEach(el => el.classList.remove('invalid'));
@@ -954,6 +956,7 @@ async function renderCompanyPreview() {
   } catch { box.innerHTML = ''; }
 }
 // Enter im Feld „Nächste Rechnungsnummer“ speichert nur die Nummer
+for (const id of ['#wlbName', '#wlbUid']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#btnWlbSave').click(); } });
 $('#invoiceNext').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#btnInvoiceNext').click(); } });
 sForm.addEventListener('submit', () => {
   Object.assign(settings, {
@@ -2369,13 +2372,15 @@ async function renderInvoiceCfg() {
   try {
     const r = await api('GET', '/api/invoice-settings'); $('#invoiceNext').value = r.next;
     const w = r.recipients?.wlb || {};
+    $('#wlbInfo').textContent = '';
     $('#wlbName').value = w.customer || ''; $('#wlbAddr').value = w.addressLines || ''; $('#wlbUid').value = w.customerUid || '';
   } catch {}
 }
 $('#btnWlbSave').onclick = async () => {
   try {
-    await api('PUT', '/api/invoice-settings', { recipients: { wlb: { customer: $('#wlbName').value.trim(), addressLines: $('#wlbAddr').value.trim(), customerUid: $('#wlbUid').value.trim() } } });
-    $('#wlbInfo').textContent = 'Gespeichert. Neue WLB-Rechnungen gehen an diesen Empfänger.';
+    const w = { customer: $('#wlbName').value.trim(), addressLines: $('#wlbAddr').value.trim(), customerUid: $('#wlbUid').value.trim() };
+    const r = await api('PUT', '/api/invoice-settings', { recipients: { wlb: w } });
+    $('#wlbInfo').textContent = r.recipients?.wlb ? 'Gespeichert. Neue WLB-Rechnungen gehen an diesen Empfänger.' : 'Kein fester Empfänger mehr eingetragen.';
   } catch (err) { $('#wlbInfo').textContent = err.message; }
 };
 $('#btnInvoiceNext').onclick = async () => {
