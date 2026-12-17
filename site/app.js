@@ -41,7 +41,7 @@ function accessShort(floor, lift) {
 // fields: [Feld, Pflicht?]
 const CUSTOMER = [['customer', true], ['address', true], ['phone', false]];
 const CUSTOMER_PHONE = [['customer', true], ['address', true], ['phone', true]];
-const TYPES = [
+const BUILTIN_TYPES = [
   { id: 'uebersiedlung', name: 'Übersiedlung',      color: '#1f5fa8', fields: [['customer', true], ['fromAddress', true], ...ACCESS_FROM, ['toAddress', true], ...ACCESS_TO, ['phone', true]] },
   { id: 'transport',     name: 'Transport',         color: '#0e7c86', fields: CUSTOMER },
   { id: 'hv',            name: 'HV aufstellen',     color: '#6a3fb5', fields: CUSTOMER },
@@ -56,7 +56,38 @@ const TYPES = [
   { id: 'lager',         name: 'Lager',             color: '#5f6b7a', fields: [] },
 ];
 const OTHER = { id: '', name: 'Sonstiges', color: '#98a2b3', fields: [['customer', false], ['address', false], ['phone', false]] };
-const typeById = id => TYPES.find(t => t.id === id) || OTHER;
+// Felder fest wegen eigener Logik (gleich wie am Server)
+const FIXED_FIELD_TYPES = ['uebersiedlung', 'raeumung', 'besichtigung', 'dove', 'wlb'];
+// Einstellungen der Terminarten vom Server: Name, Farbe, Reihenfolge, gelöscht, Felder; dazu eigene Arten
+let typeCfg = {};
+let ALL_TYPES = BUILTIN_TYPES, TYPES = BUILTIN_TYPES;
+// { customer: ''|'opt'|'req', place: ''|'address'|'route', placeReq, phone, access } → Felder
+function specFields(sp) {
+  const out = [];
+  if (sp.customer) out.push(['customer', sp.customer === 'req']);
+  const opt = list => list.map(([k]) => [k, false]);
+  if (sp.place === 'address') out.push(['address', !!sp.placeReq], ...(sp.access ? opt(ACCESS) : []));
+  if (sp.place === 'route') out.push(['fromAddress', !!sp.placeReq], ...(sp.access ? opt(ACCESS_FROM) : []), ['toAddress', !!sp.placeReq], ...(sp.access ? opt(ACCESS_TO) : []));
+  if (sp.phone) out.push(['phone', sp.phone === 'req']);
+  return out;
+}
+function fieldsSpec(fields) {
+  const f = Object.fromEntries(fields), lvl = k => k in f ? (f[k] ? 'req' : 'opt') : '';
+  const place = 'fromAddress' in f ? 'route' : 'address' in f ? 'address' : '';
+  return { customer: lvl('customer'), place, placeReq: place === 'route' ? !!f.fromAddress : !!f.address, phone: lvl('phone'), access: 'floor' in f || 'fromFloor' in f };
+}
+function buildTypes() {
+  const items = typeCfg.items || {};
+  const all = BUILTIN_TYPES.map((t, i) => {
+    const o = items[t.id] || {};
+    return { ...t, name: o.name || t.name, color: o.color || t.color, order: o.order ?? i * 10, deleted: !!o.deleted,
+      ...(o.spec && !FIXED_FIELD_TYPES.includes(t.id) ? { fields: specFields(o.spec), spec: o.spec } : {}) };
+  });
+  for (const [id, o] of Object.entries(items)) if (o.custom) all.push({ id, custom: true, name: o.name, color: o.color, order: o.order || 0, deleted: !!o.deleted, spec: o.spec, fields: specFields(o.spec || {}) });
+  ALL_TYPES = all.sort((a, b) => a.order - b.order);
+  TYPES = ALL_TYPES.filter(t => !t.deleted);
+}
+const typeById = id => ALL_TYPES.find(t => t.id === id) || OTHER;
 const ALL_FIELDS = Object.keys(FIELDS);
 const mapUrl = a => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
 const routeUrl = (a, b) => `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(a)}&destination=${encodeURIComponent(b)}`;
@@ -86,6 +117,7 @@ const store = {
 };
 const cache = store.get('cache', {});
 let events = cache.events || [];
+typeCfg = cache.typeCfg || {}; buildTypes();
 let settings = Object.assign({
   people: cache.people || [],
   remindDay: true, remindDayTime: '18:00',
@@ -109,9 +141,10 @@ async function api(method, url, body, raw, extra = {}) {
   if (!r.ok) throw Object.assign(new Error(data?.error || `Fehler ${r.status}`), { status: r.status });
   return data;
 }
-const cacheData = () => store.set('cache', { events, people: settings.people });
+const cacheData = () => store.set('cache', { events, people: settings.people, typeCfg });
 async function loadAll() {
-  const [u, e] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/events')]);
+  const [u, e, ty] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/events'), api('GET', '/api/types').catch(() => null)]);
+  if (ty) { typeCfg = { items: ty.items || {} }; buildTypes(); }
   if (me?.role === 'admin') api('GET', '/api/retention').then(r => { retentionLive = r.live; }).catch(() => {});
   users = u.users;
   settings.people = users.filter(x => x.active).map(x => x.name);
@@ -158,8 +191,10 @@ function fillSelect(sel, items, placeholder) {
 function refreshSelects() {
   const people = settings.people.map(p => [p, p]);
   const types = TYPES.map(t => [t.id, t.name]);
+  // gelöschte Arten im Filter nur, solange es noch Termine damit gibt
+  const used = ALL_TYPES.filter(t => t.deleted && events.some(e => e.type === t.id)).map(t => [t.id, t.name + ' (gelöscht)']);
   fillSelect($('#filterPerson'), people, 'Alle Mitarbeiter');
-  fillSelect($('#filterType'), [...(me?.role === 'admin' ? [['_reserviert', '? Nur reservierte']] : []), ...types], 'Alle Terminarten');
+  fillSelect($('#filterType'), [...(me?.role === 'admin' ? [['_reserviert', '? Nur reservierte']] : []), ...types, ...used], 'Alle Terminarten');
   fillSelect($('#formEvent').type, types);
 }
 
@@ -261,6 +296,8 @@ function openForm(ev, preset = {}) {
   form.reset();
   const base = ev || { type: TYPES[0].id, date: isoDate(cursor), start: '08:00', end: '09:00',
     people: settings.me && settings.people.includes(settings.me) ? [settings.me] : [], ...preset };
+  // Termin mit gelöschter Art: seine Art bleibt wählbar
+  if (base.type != null && ![...form.type.options].some(o => o.value === base.type)) form.type.add(new Option(typeById(base.type).name, base.type));
   for (const k of ['type', 'date', 'start', 'end', 'note']) form[k].value = base[k] || '';
   form.status.value = base.status || '';
   $('#formEvent .status-field').hidden = me?.role !== 'admin'; // Reserviert/Fix nur für Admins
@@ -310,13 +347,15 @@ form.addEventListener('submit', async e => {
   data.people = checkedStaff();
   data.person = data.people[0]; // für ältere Versionen
   const own = t.fields.map(([k]) => k);
-  for (const k of ALL_FIELDS) data[k] = own.includes(k) ? form[k].value.trim() : '';
+  const old0 = events.find(x => x.id === formEventId);
+  // Felder, die bei dieser Art inzwischen entfernt wurden: gespeicherte Werte behalten, solange die Art gleich bleibt
+  for (const k of ALL_FIELDS) data[k] = own.includes(k) ? form[k].value.trim() : old0 && old0.type === data.type ? (old0[k] || '') : '';
   if (t.fixedCustomer) data.customer = t.fixedCustomer;
   const old = events.find(x => x.id === formEventId);
   const ev = { ...(old || {}), ...data, ...(!old && linkFromVisit ? { fromVisit: linkFromVisit } : {}) };
   const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
   try {
-    if (!PHOTO_TYPES.includes(data.type)) { await deletePhotosOf(formEventId); await deleteVideosOf(formEventId); }
+    if (!photoType(data.type)) { await deletePhotosOf(formEventId); await deleteVideosOf(formEventId); }
     ev.photos = await photoCount(formEventId);
     const saved = (await api('PUT', '/api/events/' + encodeURIComponent(formEventId), ev)).event;
     const i = events.findIndex(x => x.id === formEventId);
@@ -372,6 +411,7 @@ $('#btnDelete').onclick = async () => {
 
 /* ---------- Fotos (am Server) ---------- */
 const PHOTO_TYPES = ['uebersiedlung', 'raeumung', 'besichtigung'];
+const photoType = id => PHOTO_TYPES.includes(id) || !!typeById(id).custom; // eigene Arten: Fotos und Videos erlaubt
 const photoUrl = id => '/api/photos/' + encodeURIComponent(id);
 const photosOf = async eventId => (await api('GET', `/api/events/${encodeURIComponent(eventId)}/photos`)).photos;
 const putPhoto = (eventId, blob) => api('POST', `/api/events/${encodeURIComponent(eventId)}/photos`, blob, true);
@@ -404,7 +444,7 @@ async function shrink(file) {
 let formEventId = null, formIsNew = false;
 async function renderFormPhotos() {
   const box = $('#photoBox');
-  const show = PHOTO_TYPES.includes(form.type.value);
+  const show = photoType(form.type.value);
   box.hidden = !show; if (!show) return;
   let list = [];
   try { list = await photosOf(formEventId); } catch {}
@@ -557,7 +597,7 @@ const videoTile = (v, del) => `<span class="thumb video-thumb" data-video="${v.i
   <small>${mb(v.size)}</small>${del ? `<button type="button" class="thumb-del" data-vdel="${v.id}" aria-label="Video löschen">×</button>` : ''}</span>`;
 async function renderFormVideos() {
   const box = $('#videoBox');
-  const show = PHOTO_TYPES.includes(form.type.value);
+  const show = photoType(form.type.value);
   box.hidden = !show; if (!show) return;
   let list = [];
   try { list = await videosOf(formEventId); } catch {}
@@ -690,7 +730,7 @@ async function openDetail(id) {
 
   const create = ev.type === 'besichtigung' ? `<div class="followup">
       <div class="followup-title">Aus dieser Besichtigung anlegen:</div>
-      ${FOLLOW_UP_TYPES.map(id => { const t2 = typeById(id); return `<button type="button" class="followup-btn" data-new="${id}" style="--c:${t2.color}">+ ${esc(t2.name)}</button>`; }).join('')}
+      ${FOLLOW_UP_TYPES.filter(id => !typeById(id).deleted).map(id => { const t2 = typeById(id); return `<button type="button" class="followup-btn" data-new="${id}" style="--c:${t2.color}">+ ${esc(t2.name)}</button>`; }).join('')}
     </div>` : '';
   const changed = ev.updatedBy ? `<div class="d-foot">Zuletzt geändert von ${esc(ev.updatedBy)}, ${esc(new Date(ev.updated).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }))}</div>` : '';
   $('#detailBody').innerHTML = `<div class="detail" style="--c:${t.color}">
@@ -1084,6 +1124,95 @@ $('#btnExport').onclick = () => {
 };
 
 /* ---------- Mitarbeiter verwalten (Admins) ---------- */
+/* ---------- Terminarten verwalten (nur Admins) ---------- */
+let typeCounts = {}, typeEditId = null;
+const tf = $('#formType');
+async function openTypes() {
+  $('#dlgSettings').close();
+  $('#typeError').hidden = true; tf.hidden = true;
+  try { await reloadTypes(); } catch (err) { alert(err.message); return; }
+  $('#dlgTypes').showModal();
+}
+async function reloadTypes(r) {
+  r = r || await api('GET', '/api/types');
+  typeCfg = { items: r.items || {} }; typeCounts = r.counts || {};
+  buildTypes(); cacheData(); refreshSelects(); render(); renderTypes();
+}
+function renderTypes() {
+  const cnt = id => typeCounts[id] ? `${typeCounts[id]} ${typeCounts[id] === 1 ? 'Termin' : 'Termine'}` : 'keine Termine';
+  const row = (t, i, list) => `<div class="type-row${t.deleted ? ' deleted' : ''}" data-tid="${esc(t.id)}">
+    <span class="dot" style="--c:${esc(t.color)}"></span>
+    <span class="type-name">${esc(t.name)}<small>${cnt(t.id)}${t.custom ? ' · eigene Art' : ''}</small></span>
+    <span class="type-actions">${t.deleted ? '<button type="button" data-act="restore">Wiederherstellen</button>' : `
+      <button type="button" data-act="up" title="Nach oben" aria-label="Nach oben"${i ? '' : ' disabled'}>▲</button>
+      <button type="button" data-act="down" title="Nach unten" aria-label="Nach unten"${i < list.length - 1 ? '' : ' disabled'}>▼</button>
+      <button type="button" data-act="edit">Bearbeiten</button>
+      ${t.id === 'besichtigung' ? '' : '<button type="button" data-act="delete" class="danger">Löschen</button>'}`}</span>
+  </div>`;
+  const gone = ALL_TYPES.filter(t => t.deleted);
+  $('#typeList').innerHTML = TYPES.map(row).join('') +
+    (gone.length ? `<h4 class="type-gone">Gelöschte Terminarten</h4>${gone.map(row).join('')}` : '');
+}
+function typeErr(msg) { $('#typeError').textContent = msg; $('#typeError').hidden = !msg; }
+function syncTypeForm() {
+  const place = tf.place.value;
+  $('#typePlaceReqWrap').hidden = $('#typeAccessWrap').hidden = !place;
+}
+function editType(t) {
+  typeEditId = t?.id || null;
+  const fixed = t && FIXED_FIELD_TYPES.includes(t.id);
+  $('#typeEditTitle').textContent = t ? `${t.name} bearbeiten` : 'Neue Terminart';
+  tf.name.value = t?.name || ''; tf.color.value = t?.color || '#1f5fa8';
+  const sp = t ? (t.spec || fieldsSpec(t.fields)) : { customer: 'req', place: 'address', placeReq: true, phone: 'opt', access: false };
+  tf.customer.value = sp.customer; tf.place.value = sp.place; tf.placeReq.checked = !!sp.placeReq; tf.phone.value = sp.phone; tf.access.checked = !!sp.access;
+  $('#typeFields').hidden = fixed; $('#typeFixedHint').hidden = !fixed;
+  syncTypeForm(); typeErr('');
+  tf.hidden = false; tf.scrollIntoView({ block: 'nearest' }); tf.name.focus({ preventScroll: true });
+}
+tf.place.addEventListener('change', syncTypeForm);
+$('#btnTypeNew').onclick = () => editType(null);
+$('#btnTypeCancel').onclick = () => { tf.hidden = true; typeErr(''); };
+tf.addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = { name: tf.name.value.trim(), color: tf.color.value };
+  if (!$('#typeFields').hidden) body.spec = { customer: tf.customer.value, place: tf.place.value, placeReq: tf.placeReq.checked, phone: tf.phone.value, access: tf.access.checked };
+  const btn = tf.querySelector('button[type=submit]'); btn.disabled = true;
+  try {
+    await reloadTypes(typeEditId ? await api('PUT', '/api/types/' + encodeURIComponent(typeEditId), body) : await api('POST', '/api/types', body));
+    tf.hidden = true; typeErr('');
+  } catch (err) { typeErr(err.message); }
+  finally { btn.disabled = false; }
+});
+$('#typeList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = b.closest('[data-tid]').dataset.tid, t = typeById(id), act = b.dataset.act;
+  if (act === 'edit') return editType(t);
+  const put = body => api('PUT', '/api/types/' + encodeURIComponent(id), body);
+  try {
+    if (act === 'delete') {
+      const r = await api('GET', '/api/types'); const n = (r.counts || {})[id] || 0;
+      if (!confirm(`Terminart „${t.name}“ löschen?\n\n${n ? `Es gibt ${n} ${n === 1 ? 'Termin' : 'Termine'} mit dieser Art. Sie bleiben mit allen Daten erhalten.` : 'Es gibt keine Termine mit dieser Art.'} Für neue Termine ist sie dann nicht mehr wählbar. Du kannst sie später wiederherstellen.`)) return;
+      await reloadTypes(await put({ deleted: true }));
+    } else if (act === 'restore') {
+      await reloadTypes(await put({ deleted: false }));
+    } else if (act === 'up' || act === 'down') {
+      const i = TYPES.findIndex(x => x.id === id), j = act === 'up' ? i - 1 : i + 1, o = TYPES[j]; if (!o) return;
+      // Reihenfolge neu durchnummerieren, falls zwei Arten dieselbe Zahl haben
+      const orders = TYPES.map(x => x.order);
+      let a = t.order, c = o.order;
+      if (a === c || new Set(orders).size !== orders.length) {
+        const list = TYPES.map(x => x.id); [list[i], list[j]] = [list[j], list[i]];
+        let last = null; for (const [k, tid] of list.entries()) last = await api('PUT', '/api/types/' + encodeURIComponent(tid), { order: k * 10 });
+        await reloadTypes(last);
+      } else {
+        await put({ order: c }); await reloadTypes(await api('PUT', '/api/types/' + encodeURIComponent(o.id), { order: a }));
+      }
+    }
+    typeErr('');
+  } catch (err) { typeErr(err.message); }
+});
+$('#btnTypes').onclick = openTypes;
+$('#btnTypesClose').onclick = () => $('#dlgTypes').close();
 async function openUsers() {
   $('#dlgSettings').close();
   $('#userError').hidden = true;
@@ -1314,8 +1443,8 @@ function renderSidebar() {
   const ft = $('#filterType').value;
   const counts = {};
   events.forEach(e => counts[e.type] = (counts[e.type] || 0) + 1);
-  $('#legend').innerHTML = TYPES.map(t => `<button class="leg ${ft === t.id ? 'on' : ''} ${ft && ft !== t.id ? 'off' : ''}" data-type="${t.id}">
-    <span class="dot" style="--c:${t.color}"></span>${esc(t.name)}<span class="cnt">${counts[t.id] || ''}</span></button>`).join('');
+  $('#legend').innerHTML = ALL_TYPES.filter(t => !t.deleted || counts[t.id]).map(t => `<button class="leg ${ft === t.id ? 'on' : ''} ${ft && ft !== t.id ? 'off' : ''}" data-type="${t.id}">
+    <span class="dot" style="--c:${t.color}"></span>${esc(t.name)}${t.deleted ? ' <small>(gelöscht)</small>' : ''}<span class="cnt">${counts[t.id] || ''}</span></button>`).join('');
   const fp = $('#filterPerson').value;
   $('#peopleLegend').innerHTML = settings.people.map(p => `<button class="leg ${fp === p ? 'on' : ''} ${fp && fp !== p ? 'off' : ''}" data-person="${esc(p)}">
     <span class="avatar">${esc(p.slice(0, 1).toUpperCase())}</span>${esc(p)}</button>`).join('');
@@ -1423,7 +1552,7 @@ function calcDefaults(ev, r) {
   return {
     // Besichtigung: Leute und Dauer der Besichtigung sagen nichts über den Auftrag, daher neutraler Vorschlag
     workers: ev.type === 'besichtigung' ? 2 : staff(ev).length || 1, hours: ev.type === 'besichtigung' ? 4 : Math.round(hours * 100) / 100, rateSell: num(r.rateSell),
-    truckCount: TRUCK_TYPES.includes(ev.type) || ev.type === 'besichtigung' ? 1 : 0, truckSell: num(r.truckSell), km: 0, kmSell: num(r.kmSell),
+    truckCount: TRUCK_TYPES.includes(ev.type) || typeById(ev.type).custom || ev.type === 'besichtigung' ? 1 : 0, truckSell: num(r.truckSell), km: 0, kmSell: num(r.kmSell),
     hvSell: hv ? num(r.hvSell) : 0, surchargeRate: carry ? num(r.surchargeRate) : 0, materialSell: 0,
     disposalM3: 0, disposalSell: num(r.disposalSell), extraSell: 0, agreedNet: 0,
     rateCost: num(r.rateCost), truckCost: num(r.truckCost), hvCost: hv ? num(r.hvCost) : 0, disposalCost: num(r.disposalCost),
@@ -1827,7 +1956,7 @@ async function openOffer() {
     const o = saved || offerDefaults(ev, offerCalc, co);
     const f = $('#formOffer');
     for (const k of ['subject', 'customer', 'addressLines', 'salutation', 'intro', 'closing', 'jobMode', 'jobFrom', 'jobTo', 'jobTime']) f[k].value = o[k] || '';
-    renderAddrChoices($('#offerAddrChoices'), saved?.addressLines ? [] : uniqAddr([[['uebersiedlung', 'transport'].includes(ev.type) ? 'Beladeadresse' : 'Einsatzort', ev.fromAddress || ev.address], ['Entladeadresse', ev.toAddress || offerCalc.toAddress]]), 'An welche Adresse geht das Angebot?');
+    renderAddrChoices($('#offerAddrChoices'), saved?.addressLines ? [] : uniqAddr([[['uebersiedlung', 'transport'].includes(ev.type) || ev.fromAddress ? 'Beladeadresse' : 'Einsatzort', ev.fromAddress || ev.address], ['Entladeadresse', ev.toAddress || offerCalc.toAddress]]), 'An welche Adresse geht das Angebot?');
     $('#jobChoices').innerHTML = (o.jobDates ? o.jobDates.split(',') : ['', '']).map(jobDateRow).join('');
     updateJobUi();
     f.showItems.checked = !!o.showItems; f.pauschal.checked = !!o.pauschal; f.validDays.value = o.validDays || 14;
@@ -2158,8 +2287,8 @@ async function invoiceDefaults(ev) {
     subjectLine: t0.subjectPrefix ? `${t0.subjectPrefix} ${oneLine(ev.address || ev.fromAddress)}`.trim() : '', fixedNote: t0.fixedCustomer && !fixedTo ? 'missing' : fixedTo ? 'set' : '',
     addrChoices: uniqAddr([['Anschrift aus dem Angebot', o?.addressLines], [['uebersiedlung', 'transport'].includes(ev.type) ? 'Beladeadresse' : 'Einsatzort', ev.fromAddress || ev.address],
       ['Entladeadresse', ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)]]).filter(() => !t0.fixedCustomer),
-    typeName: t0.subjectPrefix ? '' : ({ raeumung: 'Räumung', punsch: 'Punschlieferung', wahlplakat: 'Wahlplakatständer', hv: 'Halteverbotszone aufstellen' })[ev.type] || typeById(ev.type).name,
-    moveType: ['uebersiedlung', 'transport'].includes(ev.type),
+    typeName: t0.subjectPrefix ? '' : typeCfg.items?.[ev.type]?.name || ({ raeumung: 'Räumung', punsch: 'Punschlieferung', wahlplakat: 'Wahlplakatständer', hv: 'Halteverbotszone aufstellen' })[ev.type] || typeById(ev.type).name,
+    moveType: ['uebersiedlung', 'transport'].includes(ev.type) || typeById(ev.type).spec?.place === 'route',
     placeFrom: t0.subjectPrefix ? '' : oneLine(ev.fromAddress || ev.address), placeTo: oneLine(ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)),
     serviceDate: ev.type === 'besichtigung' ? dAt(ev.date) : serviceDateOf(ev), items: items.length ? items : [{ text: '', price: 0 }],
     taxRate: 20, payDays: 14, note: co.invoiceNote || INV_NOTE, offerNo: o?.no || '', mixed: !o && calcs.length > 1,

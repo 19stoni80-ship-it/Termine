@@ -512,3 +512,22 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 .wa-check input { width: auto; margin: 0; }
 #waText { width: 100%; font-family: inherit; font-size: 14px; line-height: 1.4; resize: vertical; }
 .d-wa { margin-top: 10px; font-size: 14px; padding: 6px 12px; }
+
+/* Terminarten verwalten */
+.types-dialog { width: min(640px, 96vw); }
+.type-list { display: grid; gap: 6px; margin-bottom: 10px; }
+.type-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; flex-wrap: wrap; }
+.type-row .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c); flex: none; }
+.type-row.deleted { opacity: .6; }
+.type-name { flex: 1; min-width: 140px; font-weight: 600; }
+.type-name small { display: block; font-weight: 400; color: var(--muted); }
+.type-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.type-actions button { padding: 4px 9px; font-size: .9rem; }
+.type-gone { margin: 12px 0 2px; font-size: .95rem; color: var(--muted); }
+.type-edit { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: #f7f9fb; }
+.type-edit h4 { margin: 0 0 8px; }
+.type-edit-row { display: flex; gap: 10px; align-items: end; }
+.type-edit-row .grow { flex: 1; }
+.type-edit input[type=color] { width: 56px; height: 38px; padding: 2px; }
+.type-edit fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0 0; }
+.type-edit [hidden], .type-edit[hidden] { display: none !important; }

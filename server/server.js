@@ -21,7 +21,7 @@ fs.mkdirSync(VIDEO_DIR, { recursive: true });
 fs.mkdirSync(INVOICE_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
-let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {} };
+let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} } };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 let saveTimer = null;
 function save() {
@@ -450,6 +450,43 @@ async function handle(req, res) {
 
   /* Rechnungen: nur Admins. Entwurf → Ausstellen (Nummer, eingefroren) → bezahlt / Storno.
      Ausgestellte Rechnungen werden nie geändert oder gelöscht, auch nicht mit dem Termin. */
+  /* Terminarten: alle lesen, nur Admins ändern. Eingebaute Arten werden nur überlagert (Name, Farbe, Reihenfolge,
+     gelöscht, Felder), eigene Arten bekommen eine feste id, die nie wieder vergeben wird. Löschen ist nur ein Kennzeichen. */
+  if (p === '/api/types' || p.startsWith('/api/types/')) {
+    const cfg = typesCfg();
+    const out = () => ({ items: cfg.items, counts: isAdmin ? typeCounts() : undefined });
+    if (p === '/api/types' && m === 'GET') return send(res, 200, out());
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    if (p === '/api/types' && m === 'POST') {
+      if (Object.values(cfg.items).filter(x => x.custom).length >= 50) fail(400, 'Es sind schon 50 eigene Terminarten angelegt.');
+      const b = await readJson(req);
+      const patch = typePatch('', b, true);
+      const id = 'c' + (++cfg.seq);
+      const orders = Object.keys(BUILTIN_TYPES).map((k, i) => cfg.items[k]?.order ?? i * 10).concat(Object.values(cfg.items).map(x => x.order || 0));
+      const item = { custom: true, ...patch, order: Math.max(0, ...orders) + 10 };
+      cfg.items[id] = item; save();
+      return send(res, 201, { id, ...out() });
+    }
+    const id = decodeURIComponent(p.slice('/api/types/'.length));
+    if (m === 'PUT' && /^[\w-]{1,40}$/.test(id)) {
+      if (!BUILTIN_TYPES[id] && !cfg.items[id]?.custom) fail(404, 'Terminart nicht gefunden');
+      const patch = typePatch(id, await readJson(req), false);
+      const next = { ...(cfg.items[id] || {}), ...patch };
+      if (patch.deleted === true) {
+        if (id === 'besichtigung') fail(400, 'Die Besichtigung kann nicht gelöscht werden, weil Folgetermine und das Löschen der Fotos darauf aufbauen.');
+        const active = [...Object.keys(BUILTIN_TYPES), ...Object.keys(cfg.items).filter(k => cfg.items[k].custom)].filter(k => k !== id && !cfg.items[k]?.deleted);
+        if (!active.length) fail(400, 'Mindestens eine Terminart muss bleiben.');
+      }
+      if (!next.deleted) {
+        const name = (next.name || BUILTIN_TYPES[id] || '').toLowerCase();
+        const clash = [...Object.keys(BUILTIN_TYPES), ...Object.keys(cfg.items)].filter((k, i, a) => a.indexOf(k) === i)
+          .some(k => k !== id && (BUILTIN_TYPES[k] || cfg.items[k]?.custom) && !cfg.items[k]?.deleted && (cfg.items[k]?.name || BUILTIN_TYPES[k] || '').toLowerCase() === name);
+        if (clash) fail(400, 'Es gibt schon eine Terminart mit diesem Namen.');
+      }
+      cfg.items[id] = next; save();
+      return send(res, 200, out());
+    }
+  }
   if (p === '/api/invoices' || p === '/api/invoice-settings' || p.startsWith('/api/invoices/') || /^\/api\/events\/[\w-]{1,80}\/invoices$/.test(p)) {
     if (!isAdmin) fail(403, 'Nur für Admins');
     if (p === '/api/invoice-settings') {
@@ -600,6 +637,57 @@ const COMPANY_KEYS = ['name', 'street', 'city', 'phone', 'email', 'web', 'uid', 
 const OFFER_KEYS = ['date', 'subject', 'salutation', 'customer', 'addressLines', 'intro', 'closing', 'jobDate', 'jobMode', 'jobFrom', 'jobTo', 'jobDates', 'jobTime', 'places'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && k in o).map(k => [k, o[k]]));
 // Nur bekannte Felder, nur Text, begrenzte Länge
+/* ---------- Terminarten ---------- */
+const BUILTIN_TYPES = { uebersiedlung: 'Übersiedlung', transport: 'Transport', hv: 'HV aufstellen', punsch: 'Punschlieferungen', raeumung: 'Räumungen',
+  besichtigung: 'Besichtigung', dove: 'Dove Tour', wahlplakat: 'Wahlplakatständer', wlb: 'WLB', angebot: 'Angebot schreiben', lager: 'Lager' };
+// Arten mit eigener Logik in der App: Felder bleiben fest
+const FIXED_FIELD_TYPES = ['uebersiedlung', 'raeumung', 'besichtigung', 'dove', 'wlb'];
+function typesCfg() {
+  if (!db.types || typeof db.types !== 'object') db.types = {};
+  if (!db.types.items || typeof db.types.items !== 'object') db.types.items = {};
+  if (!Number.isInteger(db.types.seq)) db.types.seq = 0;
+  return db.types;
+}
+function typeCounts() {
+  const c = {};
+  for (const ev of Object.values(db.events)) c[ev.type || ''] = (c[ev.type || ''] || 0) + 1;
+  return c;
+}
+// Felder einer Art: Kunde, Ort (Adresse oder Von/Nach), Telefon, Stockwerk und Lift
+function cleanSpec(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) fail(400, 'Felder ungültig');
+  const lvl = v => ['', 'opt', 'req'].includes(v) ? v : fail(400, 'Felder ungültig');
+  const place = ['', 'address', 'route'].includes(s.place) ? s.place : fail(400, 'Felder ungültig');
+  return { customer: lvl(s.customer ?? ''), place, placeReq: place ? s.placeReq === true : false, phone: lvl(s.phone ?? ''), access: place ? s.access === true : false };
+}
+function typePatch(id, b, isNew) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) fail(400, 'Ungültige Angaben');
+  const out = {};
+  if (isNew || 'name' in b) {
+    const name = String(b.name ?? '').replace(/\s+/g, ' ').trim();
+    if (!name) fail(400, 'Bitte einen Namen eintragen.');
+    if (name.length > 40) fail(400, 'Der Name darf höchstens 40 Zeichen haben.');
+    out.name = name;
+  }
+  if (isNew || 'color' in b) {
+    const color = String(b.color ?? '').toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(color)) fail(400, 'Bitte eine Farbe wählen.');
+    out.color = color;
+  }
+  if ('order' in b) { if (!Number.isInteger(b.order) || Math.abs(b.order) > 1e6) fail(400, 'Reihenfolge ungültig'); out.order = b.order; }
+  if ('deleted' in b) out.deleted = b.deleted === true;
+  if (isNew || 'spec' in b) {
+    if (FIXED_FIELD_TYPES.includes(id)) fail(400, 'Die Felder dieser Terminart sind fest.');
+    out.spec = cleanSpec(b.spec);
+  }
+  if (isNew) {
+    const name = out.name.toLowerCase(), cfg = typesCfg();
+    const clash = Object.keys(BUILTIN_TYPES).some(k => !cfg.items[k]?.deleted && (cfg.items[k]?.name || BUILTIN_TYPES[k]).toLowerCase() === name)
+      || Object.values(cfg.items).some(x => x.custom && !x.deleted && x.name.toLowerCase() === name);
+    if (clash) fail(400, 'Es gibt schon eine Terminart mit diesem Namen.');
+  }
+  return out;
+}
 function cleanTexts(b, keys) {
   const out = {};
   for (const k of keys) if (b && typeof b[k] === 'string') out[k] = b[k].slice(0, 2000);

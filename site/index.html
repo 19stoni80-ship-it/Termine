@@ -190,6 +190,7 @@
       <nav class="set-nav" id="setNav" aria-label="Bereiche der Einstellungen">
         <button type="button" data-pane="paneAccount"><span>👤</span> Konto</button>
         <button type="button" data-pane="paneUsers" data-admin><span>👥</span> Mitarbeiter</button>
+        <button type="button" data-pane="paneTypes" data-admin><span>🏷️</span> Terminarten</button>
         <button type="button" data-pane="paneCompany" data-admin><span>🏢</span> Firmendaten</button>
         <button type="button" data-pane="paneRates" data-admin><span>💶</span> Kalkulation</button>
         <button type="button" data-pane="invoiceCfgBox" data-admin><span>🧾</span> Rechnungen</button>
@@ -214,6 +215,12 @@
           <h4 class="set-title"><span class="set-ico">👥</span> Mitarbeiter <span class="lock">🔒 nur Admins</span></h4>
           <p class="hint">Konten anlegen, Admin oder Mitarbeiter festlegen, Passwörter zurücksetzen und Mitarbeiter deaktivieren.</p>
           <button type="button" id="btnUsers" class="primary">Mitarbeiter verwalten</button>
+        </section>
+
+        <section class="set-card" id="paneTypes" data-admin>
+          <h4 class="set-title"><span class="set-ico">🏷️</span> Terminarten <span class="lock">🔒 nur Admins</span></h4>
+          <p class="hint">Eigene Terminarten anlegen, Name, Farbe und Reihenfolge ändern oder Arten löschen. Bestehende Termine bleiben beim Löschen erhalten. Änderungen gelten für alle in der Firma.</p>
+          <button type="button" id="btnTypes" class="primary">Terminarten verwalten</button>
         </section>
 
         <section class="set-card" id="paneCompany" data-admin>
@@ -471,6 +478,34 @@
 </dialog>
 
 <!-- Mitarbeiter verwalten -->
+<dialog id="dlgTypes" class="types-dialog">
+  <h3>Terminarten verwalten</h3>
+  <div id="typeList" class="type-list"></div>
+  <p id="typeError" class="error" hidden></p>
+  <form id="formType" class="type-edit" hidden>
+    <h4 id="typeEditTitle">Neue Terminart</h4>
+    <div class="type-edit-row">
+      <label class="grow">Name<input name="name" maxlength="40" autocomplete="off" required></label>
+      <label>Farbe<input type="color" name="color" value="#1f5fa8"></label>
+    </div>
+    <fieldset id="typeFields">
+      <legend>Felder</legend>
+      <p class="hint">Datum, Beginn, Ende, Mitarbeiter und Notiz gibt es bei jeder Terminart.</p>
+      <label>Kunde<select name="customer"><option value="">nicht verwenden</option><option value="opt">freiwillig</option><option value="req">Pflicht</option></select></label>
+      <label>Ort<select name="place"><option value="">kein Ort</option><option value="address">eine Adresse</option><option value="route">Adresse von und nach</option></select></label>
+      <label class="check" id="typePlaceReqWrap"><input type="checkbox" name="placeReq"> Adresse ist Pflicht</label>
+      <label class="check" id="typeAccessWrap"><input type="checkbox" name="access"> Stockwerk, Lift und Zugang abfragen</label>
+      <label>Telefonnummer<select name="phone"><option value="">nicht verwenden</option><option value="opt">freiwillig</option><option value="req">Pflicht</option></select></label>
+    </fieldset>
+    <p class="hint" id="typeFixedHint" hidden>Diese Terminart hat eigene Funktionen in der App. Deshalb sind ihre Felder fest.</p>
+    <div class="actions"><span class="spacer"></span><button type="button" id="btnTypeCancel">Abbrechen</button><button type="submit" class="primary">Speichern</button></div>
+  </form>
+  <div class="actions">
+    <button type="button" id="btnTypeNew" class="primary">+ Neue Terminart</button>
+    <span class="spacer"></span><button type="button" id="btnTypesClose">Schließen</button>
+  </div>
+</dialog>
+
 <dialog id="dlgUsers">
   <h3>Mitarbeiter verwalten</h3>
   <div id="userList"></div>
