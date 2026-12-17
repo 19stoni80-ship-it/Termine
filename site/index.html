@@ -219,6 +219,15 @@
             <button type="button" id="btnInvoiceNext">Speichern</button></span></label>
           <p class="hint" id="invoiceNextInfo">Die App zählt danach lückenlos weiter. Trag hier die Nummer ein, die eure nächste Rechnung bekommen soll.</p>
           <button type="button" id="btnInvoiceList" class="primary">🧾 Alle Rechnungen ansehen</button>
+          <div class="set-sub">
+            <h5>Rechnungsempfänger für WLB</h5>
+            <p class="hint">Bei WLB-Terminen geht die Rechnung immer an diesen Empfänger. Er wird bei neuen WLB-Rechnungen automatisch eingetragen.</p>
+            <label>Name<input type="text" id="wlbName" maxlength="200" placeholder="Firma bzw. Name"></label>
+            <label>Anschrift<textarea id="wlbAddr" rows="2" maxlength="400" placeholder="Straße und Nr.&#10;PLZ Ort"></textarea></label>
+            <label>UID-Nummer (falls vorhanden)<input type="text" id="wlbUid" maxlength="40" placeholder="ATU…"></label>
+            <button type="button" id="btnWlbSave">Empfänger speichern</button>
+            <p class="hint" id="wlbInfo"></p>
+          </div>
         </section>
 
         <section class="set-card" id="retentionBox" hidden>
@@ -355,10 +364,12 @@
     <p class="d-warn" id="invState" hidden></p>
     <p class="hint warn" id="invNoCompany" hidden>Vor dem Ausstellen fehlen noch Angaben in den Firmendaten (UID-Nummer, gültige IBAN für den Zahlungs-Code). <button type="button" id="btnInvCompany">Firmendaten öffnen</button></p>
     <fieldset id="invFields" class="plain">
+      <p class="hint warn" id="invFixedHint" hidden>Für WLB ist noch kein Rechnungsempfänger eingetragen. Trag ihn unter ⚙︎ → „Rechnungen“ ein oder hier von Hand.</p>
       <label>Kunde<input type="text" name="customer" maxlength="200"></label>
       <label>Rechnungsanschrift<textarea name="addressLines" rows="2" maxlength="400" placeholder="Straße und Nr.&#10;PLZ Ort"></textarea></label>
       <div class="addr-choices" id="invAddrChoices" hidden></div>
       <label>UID-Nummer des Kunden (nur bei Firmen)<input type="text" name="customerUid" maxlength="40" placeholder="ATU…"></label>
+      <label id="invSubjectWrap">Betreff<input type="text" name="subjectLine" maxlength="300"></label>
       <div class="job-row" id="invPlaces"><label>Leistung von<select id="invFrom"></select></label><label>nach<select id="invTo"></select></label></div>
       <label>Einleitung auf der Rechnung<textarea name="intro" rows="2" maxlength="600"></textarea></label>
       <label>Leistungsdatum<input type="text" name="serviceDate" maxlength="100" placeholder="z. B. 15.12.2026 oder 15.12. – 18.12.2026"></label>

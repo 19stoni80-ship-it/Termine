@@ -50,7 +50,8 @@ const TYPES = [
   { id: 'besichtigung',  name: 'Besichtigung',      color: '#1f7a4d', fields: [['customer', true], ['address', true], ...ACCESS.map(([k]) => [k, false]), ['phone', true]] },
   { id: 'dove',          name: 'Dove Tour',         color: '#c2185b', fields: [['chain', true], ['city', true], ['branch', true]] },
   { id: 'wahlplakat',    name: 'Wahlplakatständer', color: '#b4651a', fields: CUSTOMER },
-  { id: 'wlb',           name: 'WLB',               color: '#3d9be0', fields: CUSTOMER },
+  // WLB: Kunde immer Wiener Lokalbahnen; Rechnungsempfänger steht in den Einstellungen, Betreff „EK + Adresse“
+  { id: 'wlb',           name: 'WLB',               color: '#3d9be0', fields: [['address', true]], fixedCustomer: 'Wiener Lokalbahnen', subjectPrefix: 'EK' },
   { id: 'angebot',       name: 'Angebot schreiben', color: '#827717', fields: [['customer', true], ['phone', false], ['address', false]] },
   { id: 'lager',         name: 'Lager',             color: '#5f6b7a', fields: [] },
 ];
@@ -308,6 +309,7 @@ form.addEventListener('submit', async e => {
   data.person = data.people[0]; // für ältere Versionen
   const own = t.fields.map(([k]) => k);
   for (const k of ALL_FIELDS) data[k] = own.includes(k) ? form[k].value.trim() : '';
+  if (t.fixedCustomer) data.customer = t.fixedCustomer;
   const old = events.find(x => x.id === formEventId);
   const ev = { ...(old || {}), ...data, ...(!old && linkFromVisit ? { fromVisit: linkFromVisit } : {}) };
   const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
@@ -2032,6 +2034,9 @@ function serviceDateOf(ev) {
 }
 // Vorschlag aus dem Angebot (eigenes oder der Besichtigung), sonst aus der Kalkulation
 async function invoiceDefaults(ev) {
+  // Fester Rechnungsempfänger für diese Terminart (unter ⚙︎ → Rechnungen eingetragen)
+  const t0 = typeById(ev.type);
+  const fixedTo = t0.fixedCustomer ? ((await api('GET', '/api/invoice-settings').catch(() => ({}))).recipients || {})[ev.type] : null;
   const [r, own, co] = await Promise.all([getRates(), getOffer(ev.id).catch(() => null), getCompany()]);
   const days = seriesIds(ev).map(id => events.find(x => x.id === id)).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
   // Angebot: eigener Tag, dann alle Tage des Auftrags, dann Besichtigung
@@ -2061,12 +2066,13 @@ async function invoiceDefaults(ev) {
   return {
     subject: `Rechnung ${o?.subject ? o.subject.replace(/^Angebot\s*/i, '') : typeName}`.trim(),
     // Rechnungsanschrift nicht automatisch: bekannte Adressen nur als Vorschlag zum Antippen
-    customer: o?.customer || ev.customer || '', addressLines: '', customerUid: '',
+    customer: fixedTo ? fixedTo.customer : t0.fixedCustomer ? '' : o?.customer || ev.customer || '', addressLines: fixedTo?.addressLines || '', customerUid: fixedTo?.customerUid || '',
+    subjectLine: t0.subjectPrefix ? `${t0.subjectPrefix} ${oneLine(ev.address || ev.fromAddress)}`.trim() : '', fixedNote: t0.fixedCustomer && !fixedTo ? 'missing' : fixedTo ? 'set' : '',
     addrChoices: uniqAddr([['Anschrift aus dem Angebot', o?.addressLines], [['uebersiedlung', 'transport'].includes(ev.type) ? 'Beladeadresse' : 'Einsatzort', ev.fromAddress || ev.address],
-      ['Entladeadresse', ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)]]),
-    typeName: ({ raeumung: 'Räumung', punsch: 'Punschlieferung', wahlplakat: 'Wahlplakatständer', hv: 'Halteverbotszone aufstellen' })[ev.type] || typeById(ev.type).name,
+      ['Entladeadresse', ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)]]).filter(() => !t0.fixedCustomer),
+    typeName: t0.subjectPrefix ? '' : ({ raeumung: 'Räumung', punsch: 'Punschlieferung', wahlplakat: 'Wahlplakatständer', hv: 'Halteverbotszone aufstellen' })[ev.type] || typeById(ev.type).name,
     moveType: ['uebersiedlung', 'transport'].includes(ev.type),
-    placeFrom: oneLine(ev.fromAddress || ev.address), placeTo: oneLine(ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)),
+    placeFrom: t0.subjectPrefix ? '' : oneLine(ev.fromAddress || ev.address), placeTo: oneLine(ev.toAddress || calcs.map(x => x[1].toAddress).find(Boolean)),
     serviceDate: ev.type === 'besichtigung' ? dAt(ev.date) : serviceDateOf(ev), items: items.length ? items : [{ text: '', price: 0 }],
     taxRate: 20, payDays: 14, note: co.invoiceNote || INV_NOTE, offerNo: o?.no || '', mixed: !o && calcs.length > 1,
   };
@@ -2080,7 +2086,7 @@ function invIntro(typeName, from, to, move) {
 const invItemRow = (x = {}) => offerItemRow({ text: x.text, price: x.cents !== undefined ? x.cents / 100 : x.price });
 function readInvoice() {
   const f = $('#formInvoice');
-  return { subject: invCur?.subject || 'Rechnung', intro: f.intro.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), customerUid: f.customerUid.value.trim(),
+  return { subject: invCur?.subject || 'Rechnung', subjectLine: f.subjectLine.value.trim(), intro: f.intro.value.trim(), customer: f.customer.value.trim(), addressLines: f.addressLines.value.trim(), customerUid: f.customerUid.value.trim(),
     serviceDate: f.serviceDate.value.trim(), taxRate: Number(f.taxRate.value), payDays: f.payDays.value.trim() === '' ? 14 : Math.max(0, Math.round(num(f.payDays.value))), note: f.note.value.trim(),
     offerNo: invCur?.offerNo || '',
     items: [...document.querySelectorAll('#invItems .offer-row')].map(r => ({ text: r.querySelector('.oi-text').value.trim(), price: num(r.querySelector('.oi-price').value) })).filter(x => x.text) };
@@ -2100,12 +2106,14 @@ function updateInvLive() {
 function fillInvoice(inv, co) {
   invCur = inv;
   const f = $('#formInvoice'), draft = !inv.no;
-  for (const k of ['customer', 'addressLines', 'customerUid', 'serviceDate', 'note']) f[k].value = inv[k] || '';
+  for (const k of ['customer', 'addressLines', 'customerUid', 'serviceDate', 'note', 'subjectLine']) f[k].value = inv[k] || '';
+  $('#invSubjectWrap').hidden = !inv.subjectLine;
+  $('#invFixedHint').hidden = !(draft && inv.fixedNote === 'missing');
   f.taxRate.value = String(inv.taxRate ?? 20); f.payDays.value = inv.payDays ?? 14;
   $('#invItems').innerHTML = (inv.items || []).map(invItemRow).join('');
   renderAddrChoices($('#invAddrChoices'), draft ? inv.addrChoices || [] : [], 'An welche Adresse geht die Rechnung?');
   // Einleitung: „Für unsere Leistungen Übersiedlung von … nach …“; Orte wählbar
-  const places = draft ? uniqAddr([['', inv.placeFrom], ['', inv.placeTo], ...(inv.addrChoices || []).map(x => ['', oneLine(x[1])])]).map(x => x[1]) : [];
+  const places = draft && !inv.subjectLine ? uniqAddr([['', inv.placeFrom], ['', inv.placeTo], ...(inv.addrChoices || []).map(x => ['', oneLine(x[1])])]).map(x => x[1]) : [];
   const opts = sel => `<option value="">– keine –</option>${places.map(p => `<option${p === sel ? ' selected' : ''}>${esc(p)}</option>`).join('')}`;
   $('#invFrom').innerHTML = opts(inv.placeFrom); $('#invTo').innerHTML = opts(inv.placeTo);
   $('#invPlaces').hidden = !draft || !places.length;
@@ -2200,6 +2208,7 @@ async function buildInvoicePdf(inv, coRaw) {
   }
   y = Math.max(y, my, 262) + 24;
   d.text(L, y, draft ? 'Rechnung (Entwurf)' : storno ? `Stornorechnung Nr. ${inv.no}` : `Rechnung Nr. ${inv.no}`, { font: 'F2', size: 16 }); y += 24;
+  if (inv.subjectLine) { for (const s of d.wrap(inv.subjectLine, R - L, 'F2', 11)) { d.text(L, y, s, { font: 'F2', size: 11 }); y += 15; } y += 4; }
   const intro = storno ? `Hiermit stornieren wir unsere Rechnung Nr. ${inv.refNo} vom ${dAt(inv.refDate)} in voller Höhe. Leistungsdatum der stornierten Rechnung: ${inv.serviceDate || '–'}.`
     : (inv.intro || 'Für unsere Leistungen erlauben wir uns zu verrechnen:');
   for (const s of d.wrap(intro, R - L)) { d.text(L, y, s, { size: 10 }); y += 14; }
@@ -2357,8 +2366,18 @@ $('#invList').addEventListener('click', async e => {
 });
 async function renderInvoiceCfg() {
   const box = $('#invoiceCfgBox'); box.hidden = me?.role !== 'admin'; if (box.hidden) return;
-  try { const r = await api('GET', '/api/invoice-settings'); $('#invoiceNext').value = r.next; } catch {}
+  try {
+    const r = await api('GET', '/api/invoice-settings'); $('#invoiceNext').value = r.next;
+    const w = r.recipients?.wlb || {};
+    $('#wlbName').value = w.customer || ''; $('#wlbAddr').value = w.addressLines || ''; $('#wlbUid').value = w.customerUid || '';
+  } catch {}
 }
+$('#btnWlbSave').onclick = async () => {
+  try {
+    await api('PUT', '/api/invoice-settings', { recipients: { wlb: { customer: $('#wlbName').value.trim(), addressLines: $('#wlbAddr').value.trim(), customerUid: $('#wlbUid').value.trim() } } });
+    $('#wlbInfo').textContent = 'Gespeichert. Neue WLB-Rechnungen gehen an diesen Empfänger.';
+  } catch (err) { $('#wlbInfo').textContent = err.message; }
+};
 $('#btnInvoiceNext').onclick = async () => {
   try { const r = await api('PUT', '/api/invoice-settings', { next: $('#invoiceNext').value.trim() }); $('#invoiceNext').value = r.next; $('#invoiceNextInfo').textContent = `Gespeichert. Die nächste Rechnung bekommt die Nummer ${r.next}.`; }
   catch (err) { $('#invoiceNextInfo').textContent = err.message; }

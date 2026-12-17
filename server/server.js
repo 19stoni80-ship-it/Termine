@@ -453,13 +453,31 @@ async function handle(req, res) {
   if (p === '/api/invoices' || p === '/api/invoice-settings' || p.startsWith('/api/invoices/') || /^\/api\/events\/[\w-]{1,80}\/invoices$/.test(p)) {
     if (!isAdmin) fail(403, 'Nur für Admins');
     if (p === '/api/invoice-settings') {
-      if (m === 'GET') return send(res, 200, { next: nextInvoiceNo(false), used: Object.values(db.invoices).filter(x => x.no).length });
+      const cfgOut = () => ({ next: nextInvoiceNo(false), used: Object.values(db.invoices).filter(x => x.no).length, recipients: db.invoiceCfg.recipients || {} });
+      if (m === 'GET') return send(res, 200, cfgOut());
       if (m === 'PUT') {
-        const next = String((await readJson(req)).next || '').trim();
-        if (!/^[A-Za-z0-9 ./_-]{0,24}\d{1,8}$/.test(next)) fail(400, 'Die Nummer muss mit einer Zahl enden, z. B. 2026-0042');
-        if (Object.values(db.invoices).some(x => x.no === next)) fail(409, `Die Nummer ${next} wurde schon verwendet`);
-        db.invoiceCfg.next = next; save();
-        return send(res, 200, { next: nextInvoiceNo(false) });
+        // Nummer und feste Rechnungsempfänger getrennt speicherbar; was nicht mitkommt, bleibt
+        const b = await readJson(req);
+        if (b.next !== undefined) {
+          const next = String(b.next || '').trim();
+          if (!/^[A-Za-z0-9 ./_-]{0,24}\d{1,8}$/.test(next)) fail(400, 'Die Nummer muss mit einer Zahl enden, z. B. 2026-0042');
+          if (Object.values(db.invoices).some(x => x.no === next)) fail(409, `Die Nummer ${next} wurde schon verwendet`);
+          db.invoiceCfg.next = next;
+        }
+        if (b.recipients && typeof b.recipients === 'object') {
+          const rec = { ...(db.invoiceCfg.recipients || {}) };
+          for (const [type, v] of Object.entries(b.recipients)) {
+            if (!/^[a-z]{1,30}$/.test(type)) continue;
+            const c = cleanTexts(v || {}, ['customer', 'addressLines', 'customerUid']);
+            if (!c.customer && !c.addressLines) { delete rec[type]; continue; }
+            if (!String(c.customer || '').trim()) fail(400, 'Bitte den Namen des Rechnungsempfängers eintragen.');
+            if (!addrOk(c.addressLines)) fail(400, ADDR_MSG);
+            rec[type] = c;
+          }
+          db.invoiceCfg.recipients = rec;
+        }
+        save();
+        return send(res, 200, cfgOut());
       }
     }
     if (p === '/api/invoices' && m === 'GET') return send(res, 200, { invoices: Object.values(db.invoices).sort((a, b) => b.created - a.created) });
@@ -601,7 +619,7 @@ function cleanCalc(b) {
 }
 
 /* ---------- Rechnungen ---------- */
-const INVOICE_KEYS = ['customer', 'addressLines', 'customerUid', 'subject', 'intro', 'serviceDate', 'note', 'offerNo'];
+const INVOICE_KEYS = ['customer', 'addressLines', 'customerUid', 'subject', 'subjectLine', 'intro', 'serviceDate', 'note', 'offerNo'];
 const TAX_RATES = [20, 13, 10, 0];
 // Beträge in Cent, damit nie Rundungsfehler entstehen
 function cleanInvoice(b) {

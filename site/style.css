@@ -502,3 +502,4 @@ fieldset.plain:disabled #btnInvAddItem, fieldset.plain:disabled .sub-del { displ
   .set-card .hint { max-width: 60ch; }
 }
 .set-title .lock { white-space: nowrap; }
+.set-sub { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); } .set-sub h5 { margin: 0 0 6px; font-size: .95rem; }
