@@ -117,7 +117,7 @@ fieldset[hidden] { display: none; }
   .leg { display: flex; align-items: center; gap: 8px; width: 100%; border: none; background: none; padding: 6px 8px; text-align: left; border-radius: 8px; font-size: .9rem; }
   .leg:hover { background: var(--bg); }
   .leg.on { background: #e8f0fa; font-weight: 600; }
-  .leg.off { opacity: .45; }
+  .leg.off { opacity: .75; }
   .leg .dot { width: 12px; height: 12px; border-radius: 3px; background: var(--c); flex: none; }
   .leg .cnt { margin-left: auto; color: var(--muted); font-size: .8rem; }
   .avatar { width: 24px; height: 24px; border-radius: 50%; background: var(--primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: .75rem; font-weight: 700; flex: none; }
@@ -534,3 +534,12 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 .type-new { margin-bottom: 10px; }
 .type-edit input[type=color] { width: 72px; height: 44px; padding: 3px; cursor: pointer; }
 .type-actions button:disabled { opacity: .3; cursor: default; }
+
+/* Filter sichtbar machen */
+.leg .dot.all { background: conic-gradient(#1f5fa8 0 25%, #b3261e 0 50%, #1f7a4d 0 75%, #b4651a 0); }
+.leg .avatar.all { background: #98a2b3; }
+.leg-x { margin-left: auto; font-size: .8rem; color: var(--muted); }
+.leg .cnt + .leg-x { margin-left: 6px; }
+.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: #fff6e0; border: 1px solid #f0d48a; border-radius: 10px; padding: 8px 12px; margin: 0 0 10px; font-size: .95rem; }
+.filter-bar[hidden] { display: none; }
+.filter-bar button { margin-left: auto; padding: 4px 12px; }
