@@ -1,4 +1,4 @@
-const CACHE = 'termine-v53';
+const CACHE = 'termine-v54';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'pdf.js', 'qr.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'logo-header.png', 'favicon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));

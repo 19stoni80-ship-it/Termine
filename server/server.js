@@ -258,6 +258,41 @@ async function handle(req, res) {
   /* Übergabeprotokoll mit Unterschrift des Kunden. Einmal unterschrieben bleibt es, wie es ist;
      nur Admins können es löschen, damit es neu gemacht werden kann. */
   // Liste aller Protokolle für Admins, auch von gelöschten Terminen (ohne Unterschrift, die holt man einzeln)
+  /* Auswertung (nur Admins): Umsatz je Monat nach Rechnungsdatum, Aufträge je Terminart, offene Rechnungen.
+     Gezählt werden nur ausgestellte Belege; eine Stornorechnung hat negative Beträge und hebt die Rechnung auf. */
+  if (p === '/api/stats' && m === 'GET') {
+    if (!isAdmin) fail(403, 'Nur für Admins');
+    const today = viennaDay(), thisYear = +today.slice(0, 4);
+    const y = /^\d{4}$/.test(url.searchParams.get('year') || '') ? +url.searchParams.get('year') : thisYear;
+    const issued = Object.values(db.invoices || {}).filter(x => x && x.status !== 'entwurf' && /^\d{4}-\d{2}-\d{2}$/.test(x.date || ''));
+    const months = Array.from({ length: 12 }, () => ({ netC: 0, grossC: 0, count: 0 }));
+    for (const x of issued) if (+x.date.slice(0, 4) === y) { const mo = months[+x.date.slice(5, 7) - 1]; mo.netC += x.netC || 0; mo.grossC += x.grossC || 0; mo.count++; }
+    const addDays = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+    const open = issued.filter(x => x.kind === 'rechnung' && !x.paidAt && !x.cancelledBy).map(x => {
+      const due = addDays(x.date, Number(x.payDays) || 0);
+      return { id: x.id, no: x.no, date: x.date, due, overdue: due < today, grossC: x.grossC || 0, customer: x.customer || x.eventTitle || '' };
+    }).sort((a, b) => a.due.localeCompare(b.due));
+    // Aufträge: mehrtägige Termine zählen einmal (wie bei Rechnungen: series oder eigene id), gezählt im Jahr des ersten Tags
+    const groups = new Map();
+    for (const ev of Object.values(db.events)) {
+      if (!ev || typeof ev.date !== 'string') continue;
+      const key = ev.series || ev.id; (groups.get(key) || groups.set(key, []).get(key)).push(ev);
+    }
+    const orders = [...groups].map(([key, evs]) => {
+      evs.sort((a, b) => a.date.localeCompare(b.date));
+      const head = evs.find(e => e.id === key) || evs[0];
+      return { date: evs[0].date, type: head.type, reserved: evs.every(e => e.status === 'reserviert') };
+    });
+    const types = {};
+    for (const o of orders) {
+      if (+o.date.slice(0, 4) !== y) continue;
+      const t = types[o.type] || (types[o.type] = { type: o.type, name: TYPE_LABEL(o.type) + (typesCfg().items[o.type]?.deleted ? ' (gelöscht)' : ''), count: 0, reserved: 0, past: 0 });
+      if (o.reserved) t.reserved++; else { t.count++; if (o.date < today) t.past++; }
+    }
+    const years = [...new Set([thisYear, ...issued.map(x => +x.date.slice(0, 4)), ...orders.map(o => +o.date.slice(0, 4))])].filter(n => n > 2000 && n < 2100).sort((a, b) => b - a);
+    return send(res, 200, { year: y, today, years, months, open, types: Object.values(types).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+      invoiceCount: issued.filter(x => +x.date.slice(0, 4) === y).length });
+  }
   if (p === '/api/protocols' && m === 'GET') {
     if (!isAdmin) fail(403, 'Nur Admins');
     const list = Object.entries(db.protocols || {}).map(([id, pr]) => ({ id, date: pr.event?.date || '', type: pr.event?.type || '', customer: pr.event?.customer || '',

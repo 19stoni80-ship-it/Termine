@@ -156,7 +156,7 @@ const cacheData = () => store.set('cache', { events, people: settings.people, ty
 async function loadAll() {
   const [u, e, ty, ab] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/events'), api('GET', '/api/types').catch(() => null), api('GET', '/api/absences').catch(() => null)]);
   if (ab) absences = ab.absences || [];
-  $('#btnCustSide').hidden = me?.role !== 'admin';
+  $('#btnCustSide').hidden = $('#btnStatsSide').hidden = me?.role !== 'admin';
   if (me?.role === 'admin') loadCustomers().catch(() => {});
   if (ty) { typeCfg = { items: ty.items || {} }; buildTypes(); }
   if (me?.role === 'admin') api('GET', '/api/retention').then(r => { retentionLive = r.live; }).catch(() => {});
@@ -1143,7 +1143,7 @@ $('#btnSettingsCancel').onclick = () => $('#dlgSettings').close();
 $('#btnLogout').onclick = async () => {
   await pushUnsubscribe(); // dieses Gerät bekommt nach dem Abmelden keine Nachrichten mehr
   try { await api('POST', '/api/logout', {}); } catch {}
-  me = null; events = []; absences = []; customers = []; $('#custList').innerHTML = ''; timesList = []; $('#timesBody').innerHTML = ''; $('#btnCustSide').hidden = true; store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
+  me = null; events = []; absences = []; customers = []; $('#custList').innerHTML = ''; timesList = []; $('#timesBody').innerHTML = ''; $('#btnCustSide').hidden = $('#btnStatsSide').hidden = true; $('#statsBody').innerHTML = ''; $('#dlgStats').close(); store.set('cache', {}); $('#dlgSettings').close(); render(); showLogin('login');
 };
 $('#btnChangePw').onclick = () => { $('#dlgSettings').close(); showLogin('change'); };
 
@@ -3019,7 +3019,7 @@ $('#btnInvAddItem').onclick = () => { $('#invItems').insertAdjacentHTML('beforee
 $('#invItems').addEventListener('click', e => { if (e.target.closest('.sub-del')) { e.target.closest('.offer-row').remove(); updateInvLive(); } });
 $('#formInvoice').addEventListener('input', updateInvLive);
 $('#formInvoice').addEventListener('submit', e => e.preventDefault());
-const invBack = () => { $('#dlgInvoice').close(); if (invReturn === 'list') openInvoiceList(); else if (invReturn) openDetail(invReturn); };
+const invBack = () => { $('#dlgInvoice').close(); if (invReturn === 'list') openInvoiceList(); else if (invReturn === 'stats') openStats(); else if (invReturn) openDetail(invReturn); };
 $('#btnInvClose').onclick = invBack;
 $('#btnInvSave').onclick = async () => { try { await saveInvDraft(); invBack(); } catch (err) { invFail(err); } };
 $('#btnInvPreview').onclick = async () => {
@@ -3109,3 +3109,54 @@ $('#btnInvoiceNext').onclick = async () => {
   try { const r = await api('PUT', '/api/invoice-settings', { next: $('#invoiceNext').value.trim() }); $('#invoiceNext').value = r.next; $('#invoiceNextInfo').textContent = `Gespeichert. Die nächste Rechnung bekommt die Nummer ${r.next}.`; }
   catch (err) { $('#invoiceNextInfo').textContent = err.message; }
 };
+
+/* ---------- Auswertung (nur Admins, gerechnet am Server) ---------- */
+const MONTHS = ['Jänner', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+async function openStats(year) {
+  if (me?.role !== 'admin') return;
+  const y = year || +$('#statsYear').value || new Date().getFullYear();
+  let st;
+  try { st = await api('GET', '/api/stats?year=' + y); } catch (err) { alert(err.message); return; }
+  $('#statsYear').innerHTML = st.years.map(n => `<option value="${n}"${n === st.year ? ' selected' : ''}>${n}</option>`).join('');
+  const netY = st.months.reduce((a, x) => a + x.netC, 0), grossY = st.months.reduce((a, x) => a + x.grossC, 0);
+  const openSum = st.open.reduce((a, x) => a + x.grossC, 0), over = st.open.filter(x => x.overdue), overSum = over.reduce((a, x) => a + x.grossC, 0);
+  const orders = st.types.reduce((a, t) => a + t.count, 0), reserved = st.types.reduce((a, t) => a + t.reserved, 0);
+  const max = Math.max(1, ...st.months.map(x => Math.abs(x.netC)));
+  const cur = st.year === +st.today.slice(0, 4) ? +st.today.slice(5, 7) - 1 : -1;
+  const bars = st.months.map((x, i) => {
+    const h = Math.round(Math.abs(x.netC) / max * 100), tip = `${MONTHS[i]} ${st.year}: netto ${cents(x.netC)}, brutto ${cents(x.grossC)}, ${x.count} ${x.count === 1 ? 'Beleg' : 'Belege'}`;
+    return `<div class="sb-col${i === cur ? ' now' : ''}" title="${esc(tip)}" aria-label="${esc(tip)}" tabindex="0"><div class="sb-track"><div class="sb-bar${x.netC < 0 ? ' neg' : ''}" style="height:${x.netC ? Math.max(h, 2) : 0}%"></div></div><span class="sb-lbl">${MONTHS[i].slice(0, 3)}</span></div>`;
+  }).join('');
+  const tmax = Math.max(1, ...st.types.map(t => t.count + t.reserved));
+  const typeRows = st.types.map(t => `<div class="st-row"><span class="st-name"><i class="dot" style="background:${esc(typeById(t.type).color || '#888')}"></i>${esc(t.name)}</span>
+    <span class="st-track"><span class="st-bar" style="width:${t.count / tmax * 100}%"></span><span class="st-bar res" style="width:${t.reserved / tmax * 100}%"></span></span>
+    <b class="st-num">${t.count}</b>${t.reserved ? `<small class="st-res">+${t.reserved} reserviert</small>` : '<small class="st-res"></small>'}</div>`).join('') || '<p class="hint">Keine Termine in diesem Jahr.</p>';
+  const openRows = st.open.map(x => `<li><button type="button" class="inv-item" data-stats-inv="${esc(x.id)}"><span class="inv-main">🧾 <b>Rechnung ${esc(x.no || '')}</b>
+    <small>${esc([x.customer, 'vom ' + dAt(x.date), 'fällig ' + (x.due === x.date ? 'sofort' : dAt(x.due))].filter(Boolean).join(' · '))}</small></span>
+    <span class="inv-right"><b class="amt">${cents(x.grossC)}</b><span class="inv-tag ${x.overdue ? 'storno' : 'offen'}">${x.overdue ? '⚠ Überfällig' : 'Offen'}</span></span></button></li>`).join('');
+  $('#statsBody').innerHTML = `
+    <div class="st-tiles">
+      <div class="st-tile"><small>Umsatz ${st.year} netto</small><b>${cents(netY)}</b><small>brutto ${cents(grossY)} · ${st.invoiceCount} ${st.invoiceCount === 1 ? 'Beleg' : 'Belege'}</small></div>
+      <div class="st-tile"><small>Offen (alle Jahre)</small><b>${cents(openSum)}</b><small>${st.open.length} ${st.open.length === 1 ? 'Rechnung' : 'Rechnungen'}${over.length ? ` · <span class="warn">⚠ ${cents(overSum)} überfällig</span>` : ''}</small></div>
+      <div class="st-tile"><small>Aufträge ${st.year}</small><b>${orders}</b><small>${reserved ? `dazu ${reserved} reserviert` : 'mehrtägige zählen einmal'}</small></div>
+    </div>
+    <h4 class="st-h">Umsatz pro Monat (netto)</h4>
+    <div class="sb-chart" role="img" aria-label="Umsatz pro Monat ${st.year}">${bars}</div>
+    <details class="st-table"><summary>Als Tabelle</summary><table><thead><tr><th>Monat</th><th>Belege</th><th>Netto</th><th>Brutto</th></tr></thead><tbody>
+      ${st.months.map((x, i) => `<tr><td>${MONTHS[i]}</td><td>${x.count}</td><td>${cents(x.netC)}</td><td>${cents(x.grossC)}</td></tr>`).join('')}
+      <tr class="sum"><td>Summe</td><td>${st.invoiceCount}</td><td>${cents(netY)}</td><td>${cents(grossY)}</td></tr></tbody></table></details>
+    <h4 class="st-h">Aufträge pro Terminart</h4>
+    <div class="st-types">${typeRows}</div>
+    <h4 class="st-h">Offene Rechnungen</h4>
+    ${openRows ? `<ul class="inv-list">${openRows}</ul>` : '<p class="hint">Keine offenen Rechnungen. 👍</p>'}`;
+  for (const d of ['#dlgSettings']) if ($(d).open) $(d).close();
+  if (!$('#dlgStats').open) $('#dlgStats').showModal();
+}
+$('#btnStatsSide').onclick = () => openStats(new Date().getFullYear());
+$('#btnStats').onclick = () => openStats(new Date().getFullYear());
+$('#statsYear').onchange = () => openStats(+$('#statsYear').value);
+$('#btnStatsClose').onclick = () => $('#dlgStats').close();
+$('#statsBody').addEventListener('click', async e => {
+  const b = e.target.closest('[data-stats-inv]'); if (!b) return;
+  try { const inv = (await invApi('GET', b.dataset.statsInv)).invoice; $('#dlgStats').close(); openInvoice(inv, null, 'stats'); } catch (err) { alert(err.message); }
+});
