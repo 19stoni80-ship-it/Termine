@@ -1287,7 +1287,12 @@ $('#detailBody').addEventListener('click', async e => {
     try { await api('DELETE', `/api/events/${encodeURIComponent(protoEv.id)}/protocol`); renderProtoBox(protoEv); } catch (err) { alert(err.message); }
   }
 });
-function sigReset() { sg.fillStyle = '#fff'; sg.fillRect(0, 0, sig.width, sig.height); sg.strokeStyle = '#1b1f24'; sg.lineWidth = 4; sg.lineCap = sg.lineJoin = 'round'; sigDirty = false; sigLen = 0; }
+// Am Handy ist das Feld im Formular nur eine Vorschau: Antippen öffnet die Unterschrift im Vollbild
+const sigTouch = () => matchMedia('(pointer: coarse)').matches;
+function sigReset() {
+  sg.fillStyle = '#fff'; sg.fillRect(0, 0, sig.width, sig.height); sg.strokeStyle = '#1b1f24'; sg.lineWidth = 4; sg.lineCap = sg.lineJoin = 'round'; sigDirty = false; sigLen = 0;
+  if (sigTouch()) { sg.fillStyle = '#8a939b'; sg.font = '600 44px system-ui, sans-serif'; sg.textAlign = 'center'; sg.textBaseline = 'middle'; sg.fillText('✍️ Hier tippen zum Unterschreiben', sig.width / 2, sig.height / 2); }
+}
 function openProto(ev) {
   pf.reset(); $('#protoDamWrap').hidden = true; $('#protoError').hidden = true; sigReset(); syncProtoLabels();
   pf.customerName.value = ev.customer && !typeById(ev.type).fixedCustomer ? ev.customer : '';
@@ -1300,12 +1305,59 @@ pf.complete.addEventListener('change', syncProtoLabels);
 { // Unterschrift mit Finger, Stift oder Maus
   let drawing = false, last = null;
   const pos = e => { const r = sig.getBoundingClientRect(); return [(e.clientX - r.left) * sig.width / r.width, (e.clientY - r.top) * sig.height / r.height]; };
-  sig.addEventListener('pointerdown', e => { drawing = true; sig.setPointerCapture(e.pointerId); const [x, y] = pos(e); last = [x, y]; sg.beginPath(); sg.moveTo(x, y); sg.lineTo(x + 0.1, y); sg.stroke(); sigDirty = true; e.preventDefault(); });
+  sig.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && sigTouch()) { e.preventDefault(); openSigBig(); return; } drawing = true; sig.setPointerCapture(e.pointerId); const [x, y] = pos(e); last = [x, y]; sg.beginPath(); sg.moveTo(x, y); sg.lineTo(x + 0.1, y); sg.stroke(); sigDirty = true; e.preventDefault(); });
   sig.addEventListener('pointermove', e => { if (!drawing) return; const [x, y] = pos(e); sigLen += Math.hypot(x - last[0], y - last[1]); last = [x, y]; sg.lineTo(x, y); sg.stroke(); e.preventDefault(); });
   const up = () => { drawing = false; };
   sig.addEventListener('pointerup', up); sig.addEventListener('pointercancel', up);
 }
-$('#btnSigClear').onclick = sigReset;
+$('#btnSigClear').onclick = () => { sigReset(); if (sigTouch()) openSigBig(); };
+{ // Großes Unterschriftenfeld: Striche merken, damit Drehen des Handys nichts löscht; bei „Fertig“ zugeschnitten ins Formular
+  const big = $('#sigBig'), bg = big.getContext('2d'), dlg = $('#dlgSig');
+  let strokes = [], ref = null, drawing = false;
+  const size = () => {
+    const r = big.getBoundingClientRect(), dpr = Math.min(3, window.devicePixelRatio || 1);
+    big.width = Math.round(r.width * dpr); big.height = Math.round(r.height * dpr);
+    bg.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!ref) ref = [r.width, r.height];
+    draw();
+  };
+  const k = () => { const r = big.getBoundingClientRect(); return Math.min(r.width / ref[0], r.height / ref[1]); };
+  function draw() {
+    const r = big.getBoundingClientRect(), s = ref ? k() : 1;
+    bg.fillStyle = '#fff'; bg.fillRect(0, 0, r.width, r.height);
+    bg.strokeStyle = '#d5dae1'; bg.lineWidth = 2; bg.beginPath(); bg.moveTo(24, r.height * 0.75); bg.lineTo(r.width - 24, r.height * 0.75); bg.stroke();
+    bg.strokeStyle = '#1b1f24'; bg.lineWidth = 3.5; bg.lineCap = bg.lineJoin = 'round';
+    for (const st of strokes) { bg.beginPath(); st.forEach(([x, y], i) => i ? bg.lineTo(x * s, y * s) : (bg.moveTo(x * s, y * s), bg.lineTo(x * s + 0.1, y * s))); bg.stroke(); }
+  }
+  const pos = e => { const r = big.getBoundingClientRect(), s = k(); return [(e.clientX - r.left) / s, (e.clientY - r.top) / s]; };
+  big.addEventListener('pointerdown', e => { drawing = true; try { big.setPointerCapture(e.pointerId); } catch {} strokes.push([pos(e)]); draw(); e.preventDefault(); });
+  big.addEventListener('pointermove', e => { if (!drawing || !strokes.length) return; strokes.at(-1).push(pos(e)); draw(); e.preventDefault(); });
+  const up = () => { drawing = false; };
+  big.addEventListener('pointerup', up); big.addEventListener('pointercancel', up);
+  addEventListener('resize', () => { if (dlg.open) { size(); $('#sigFullHint').hidden = innerWidth > innerHeight; } });
+  window.openSigBig = () => { strokes = []; ref = null; dlg.showModal(); requestAnimationFrame(size); $('#sigFullHint').hidden = innerWidth > innerHeight; };
+  $('#btnSigBigClear').onclick = () => { strokes = []; draw(); };
+  $('#btnSigBigCancel').onclick = () => dlg.close();
+  $('#btnSigBigOk').onclick = () => {
+    const pts = strokes.flat();
+    if (!pts.length) { dlg.close(); return; }
+    // Unterschrift zuschneiden und mittig ins Formularfeld (900 × 300) einpassen
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const s = Math.min((sig.width - 60) / Math.max(1, x1 - x0), (sig.height - 50) / Math.max(1, y1 - y0), 4);
+    const ox = (sig.width - (x1 - x0) * s) / 2 - x0 * s, oy = (sig.height - (y1 - y0) * s) / 2 - y0 * s;
+    sigReset(); sg.fillStyle = '#fff'; sg.fillRect(0, 0, sig.width, sig.height);
+    let len = 0;
+    for (const st of strokes) {
+      sg.beginPath();
+      st.forEach(([x, y], i) => { const X = x * s + ox, Y = y * s + oy; if (i) { len += Math.hypot(X - (st[i - 1][0] * s + ox), Y - (st[i - 1][1] * s + oy)); sg.lineTo(X, Y); } else { sg.moveTo(X, Y); sg.lineTo(X + 0.1, Y); } });
+      sg.stroke();
+    }
+    sigDirty = true; sigLen = len; dlg.close();
+  };
+  // Esc oder Zurück schließt nur das große Feld
+  dlg.addEventListener('cancel', e => { e.preventDefault(); dlg.close(); });
+}
 // Abbrechen, Esc oder Zurück: eine schon geleistete Unterschrift nicht ohne Rückfrage verwerfen
 const protoLeaveOk = () => !sigDirty || confirm('Die Unterschrift ist noch nicht gespeichert. Wirklich abbrechen?');
 $('#btnProtoCancel').onclick = () => { if (!protoLeaveOk()) return; $('#dlgProto').close(); if (protoEv) openDetail(protoEv.id); };
