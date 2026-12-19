@@ -1374,6 +1374,8 @@ $('#btnSigClear').onclick = () => { sigReset(); if (sigTouch()) openSigBig(); };
 const protoLeaveOk = () => !sigDirty || confirm('Die Unterschrift ist noch nicht gespeichert. Wirklich abbrechen?');
 $('#btnProtoCancel').onclick = () => { if (!protoLeaveOk()) return; $('#dlgProto').close(); if (protoEv) openDetail(protoEv.id); };
 $('#dlgProto').addEventListener('cancel', e => { if (!protoLeaveOk()) e.preventDefault(); });
+// hält der Browser ein Pflichtfeld an, keine alte Fehlermeldung stehen lassen
+pf.addEventListener('invalid', () => { $('#protoError').hidden = true; }, true);
 pf.addEventListener('submit', async e => {
   e.preventDefault();
   const err = m => { $('#protoError').textContent = m; $('#protoError').hidden = false; };
@@ -1427,7 +1429,7 @@ async function buildProtocolPdf(pr) {
   d.text(L, y, 'Übergabeprotokoll', { font: 'F2', size: 18 }); y += 28;
   const ev = pr.event, row = (label, value) => { if (!value) return; need(15); d.text(L, y, label, { size: 9, color: grey }); for (const s of d.wrap(value, R - L - 120, 'F1', 10.5)) { need(15); d.text(L + 120, y, s, { size: 10.5 }); y += 15; } y += 3; };
   row('Leistung', typeById(ev.type).name);
-  row('Datum', `${fmtLong(parseDate(ev.date))}, ${ev.start} – ${ev.end} Uhr`);
+  row('Datum', pr.workFrom ? fmtLong(parseDate(ev.date)) : `${fmtLong(parseDate(ev.date))}, ${ev.start} – ${ev.end} Uhr`); // geplante Zeit nur bei alten Protokollen ohne Arbeitszeit
   row('Kunde', ev.customer);
   row(ev.fromAddress ? 'Von' : 'Adresse', ev.fromAddress || ev.address);
   row('Nach', ev.toAddress);
