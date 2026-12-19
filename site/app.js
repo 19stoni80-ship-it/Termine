@@ -1321,7 +1321,7 @@ $('#btnSigClear').onclick = () => { sigReset(); if (sigTouch()) openSigBig(); };
     if (!ref) ref = [r.width, r.height];
     draw();
   };
-  const k = () => { const r = big.getBoundingClientRect(); return Math.min(r.width / ref[0], r.height / ref[1]); };
+  const k = () => { if (!ref) return 1; const r = big.getBoundingClientRect(); return Math.min(r.width / ref[0], r.height / ref[1]); };
   function draw() {
     const r = big.getBoundingClientRect(), s = ref ? k() : 1;
     bg.fillStyle = '#fff'; bg.fillRect(0, 0, r.width, r.height);
@@ -1335,7 +1335,7 @@ $('#btnSigClear').onclick = () => { sigReset(); if (sigTouch()) openSigBig(); };
   const up = () => { drawing = false; };
   big.addEventListener('pointerup', up); big.addEventListener('pointercancel', up);
   addEventListener('resize', () => { if (dlg.open) { size(); $('#sigFullHint').hidden = innerWidth > innerHeight; } });
-  window.openSigBig = () => { strokes = []; ref = null; dlg.showModal(); requestAnimationFrame(size); $('#sigFullHint').hidden = innerWidth > innerHeight; };
+  window.openSigBig = () => { strokes = []; ref = null; dlg.showModal(); size(); requestAnimationFrame(size); $('#sigFullHint').hidden = innerWidth > innerHeight; };
   $('#btnSigBigClear').onclick = () => { strokes = []; draw(); };
   $('#btnSigBigCancel').onclick = () => dlg.close();
   $('#btnSigBigOk').onclick = () => {
