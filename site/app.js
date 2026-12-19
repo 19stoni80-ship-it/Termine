@@ -1275,7 +1275,7 @@ async function renderProtoBox(ev) {
   if (loadErr) { box.innerHTML = `<div class="d-title">✍️ Übergabeprotokoll</div><p class="error">Protokoll konnte nicht geladen werden: ${esc(loadErr)}</p>`; return; }
   const at = t => new Date(t).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' });
   box.innerHTML = `<div class="d-title">✍️ Übergabeprotokoll</div>` + (protoCur
-    ? `<p class="proto-ok">✅ Unterschrieben von <b>${esc(protoCur.customerName)}</b>, ${esc(at(protoCur.signedAt))}${protoCur.noDamage ? '' : ' · <b class="warn">Schäden vermerkt</b>'}</p>
+    ? `<p class="proto-ok">✅ Unterschrieben von <b>${esc(protoCur.customerName)}</b>, ${esc(at(protoCur.signedAt))}${protoCur.noDamage ? '' : ' · <b class="warn">Schäden vermerkt</b>'}</p>${protoCur.workFrom ? `<p class="hint">Arbeitszeit ${esc(protoCur.workFrom)} – ${esc(protoCur.workTo)} Uhr · ${esc(String(protoCur.workers || ''))} Mitarbeiter</p>` : ''}
        <div class="set-row"><button type="button" data-proto="pdf">📄 Protokoll als PDF</button>${me?.role === 'admin' ? '<button type="button" class="danger" data-proto="del">Löschen</button>' : ''}</div>`
     : `<p class="hint">Nach der Arbeit vom Kunden am Handy unterschreiben lassen.</p><button type="button" class="primary" data-proto="new">✍️ Protokoll ausfüllen und unterschreiben</button>`);
 }
@@ -1297,8 +1297,20 @@ function openProto(ev) {
   pf.reset(); $('#protoDamWrap').hidden = true; $('#protoError').hidden = true; sigReset(); syncProtoLabels();
   pf.customerName.value = ev.customer && !typeById(ev.type).fixedCustomer ? ev.customer : '';
   $('#protoWhat').textContent = `${typeById(ev.type).name}, ${fmtLong(parseDate(ev.date))}${ev.customer ? ', ' + ev.customer : ''}`;
+  // Arbeitszeit und Anzahl vorschlagen (eingetragene Zeiten, sonst Termin); alles bleibt änderbar,
+  // weil nicht jeder Mitarbeiter in der App ist
+  pf.workFrom.value = ev.start || ''; pf.workTo.value = ev.end || ''; pf.workers.value = Math.max(1, staff(ev).length);
+  for (const f of ['workFrom', 'workTo', 'workers']) delete pf[f].dataset.touched;
+  api('GET', `/api/events/${encodeURIComponent(ev.id)}/times`).then(r => {
+    const ts = Object.values(r.times || {}).filter(t => t.start); if (!ts.length || protoEv?.id !== ev.id) return;
+    const from = ts.map(t => t.start).sort()[0], ends = ts.map(t => t.end).filter(Boolean).sort();
+    const to = ends.length === ts.length ? ends.at(-1) : ev.date === todayIso() ? nowHm() : (ends.at(-1) || ev.end);
+    if (!pf.workFrom.dataset.touched) pf.workFrom.value = from;
+    if (!pf.workTo.dataset.touched && to > from) pf.workTo.value = to;
+  }).catch(() => {});
   $('#dlgDetail').close(); $('#dlgProto').showModal();
 }
+for (const f of ['workFrom', 'workTo', 'workers']) pf[f].addEventListener('input', () => { pf[f].dataset.touched = '1'; });
 function syncProtoLabels() { $('#protoRemLabel').textContent = pf.complete.checked ? 'Anmerkungen (freiwillig)' : 'Welche Arbeiten sind noch offen? (Pflicht)'; }
 pf.noDamage.addEventListener('change', () => { $('#protoDamWrap').hidden = pf.noDamage.checked; if (pf.noDamage.checked) pf.damages.value = ''; });
 pf.complete.addEventListener('change', syncProtoLabels);
@@ -1367,11 +1379,14 @@ pf.addEventListener('submit', async e => {
   const err = m => { $('#protoError').textContent = m; $('#protoError').hidden = false; };
   if (!pf.noDamage.checked && !pf.damages.value.trim()) return err('Bitte die Schäden beschreiben oder „keine Schäden“ ankreuzen.');
   if (!pf.complete.checked && !pf.remarks.value.trim()) return err('Bitte eintragen, welche Arbeiten noch offen sind.');
+  if (!pf.workFrom.value || !pf.workTo.value) return err('Bitte die Arbeitszeit (von, bis) eintragen.');
+  if (pf.workTo.value <= pf.workFrom.value) return err('Das Ende der Arbeitszeit muss nach dem Beginn liegen.');
+  if (!(+pf.workers.value >= 1 && +pf.workers.value <= 99 && Number.isInteger(+pf.workers.value))) return err('Bitte die Anzahl der Mitarbeiter vor Ort eintragen.');
   if (!sigDirty || sigLen < 120) return err('Bitte richtig unterschreiben lassen (ein Punkt oder kurzer Strich reicht nicht).');
   const btn = pf.querySelector('button[type=submit]'); btn.disabled = true;
   try {
     await api('POST', `/api/events/${encodeURIComponent(protoEv.id)}/protocol`, { complete: pf.complete.checked, noDamage: pf.noDamage.checked,
-      damages: pf.damages.value, remarks: pf.remarks.value, customerName: pf.customerName.value, signature: sig.toDataURL('image/jpeg', 0.8) });
+      damages: pf.damages.value, remarks: pf.remarks.value, customerName: pf.customerName.value, workFrom: pf.workFrom.value, workTo: pf.workTo.value, workers: +pf.workers.value, signature: sig.toDataURL('image/jpeg', 0.8) });
     sigDirty = false; $('#dlgProto').close(); openDetail(protoEv.id);
   } catch (ex) { err(ex.message); }
   finally { btn.disabled = false; }
@@ -1416,6 +1431,7 @@ async function buildProtocolPdf(pr) {
   row('Kunde', ev.customer);
   row(ev.fromAddress ? 'Von' : 'Adresse', ev.fromAddress || ev.address);
   row('Nach', ev.toAddress);
+  if (pr.workFrom && pr.workTo) row('Arbeitszeit', `${pr.workFrom} – ${pr.workTo} Uhr${pr.workers ? ` · ${pr.workers} Mitarbeiter` : ''}`);
   row('Team', (pr.team || []).join(', '));
   y += 8; d.line(L, y, R, y); y += 22;
   // klare Aussage statt leerem Kästchen: grün = in Ordnung, rot = Hinweis

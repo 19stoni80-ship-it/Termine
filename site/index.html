@@ -569,6 +569,11 @@
     <label id="protoDamWrap" hidden>Schäden (was, wo)<textarea name="damages" rows="3" maxlength="2000" placeholder="z. B. Kratzer an der Kommode im Wohnzimmer"></textarea>
       <small class="hint">Bitte Schäden zusätzlich als Foto im Termin festhalten.</small></label>
     <label><span id="protoRemLabel">Anmerkungen (freiwillig)</span><textarea name="remarks" rows="2" maxlength="2000"></textarea></label>
+    <div class="proto-work">
+      <label>Arbeitszeit von<input type="time" name="workFrom" required></label>
+      <label>bis<input type="time" name="workTo" required></label>
+      <label>Mitarbeiter vor Ort<input type="number" name="workers" min="1" max="99" step="1" inputmode="numeric" required></label>
+    </div>
     <label>Name der Person, die unterschreibt<input name="customerName" maxlength="120" autocomplete="off" required></label>
     <div class="sig-head"><span>Unterschrift</span><button type="button" id="btnSigClear" class="link-btn">Neu unterschreiben</button></div>
     <canvas id="sigPad" class="sig-pad" width="900" height="300"></canvas>

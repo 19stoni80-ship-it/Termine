@@ -331,6 +331,13 @@ async function handle(req, res) {
         event: { type: ev.type, date: ev.date, start: ev.start, end: ev.end, customer: ev.customer || '', address: ev.address || '', fromAddress: ev.fromAddress || '', toAddress: ev.toAddress || '' },
         company: (({ name, street, city, phone, email, web }) => ({ name, street, city, phone, email, web }))(companyNow()),
       };
+      // Arbeitszeit von–bis und Anzahl Mitarbeiter, vom Team eingetragen und vom Kunden mit unterschrieben
+      const hm = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '';
+      pr.workFrom = hm(b.workFrom); pr.workTo = hm(b.workTo);
+      pr.workers = Number.isInteger(b.workers) && b.workers >= 1 && b.workers <= 99 ? b.workers : 0;
+      if (!pr.workFrom || !pr.workTo) fail(400, 'Bitte die Arbeitszeit (von, bis) eintragen.');
+      if (pr.workTo <= pr.workFrom) fail(400, 'Das Ende der Arbeitszeit muss nach dem Beginn liegen.');
+      if (!pr.workers) fail(400, 'Bitte die Anzahl der Mitarbeiter vor Ort eintragen.');
       if (pr.noDamage) pr.damages = ''; // kein Widerspruch im Protokoll
       if (!pr.noDamage && !pr.damages) fail(400, 'Bitte die Schäden beschreiben oder „Keine Schäden“ ankreuzen.');
       if (!pr.complete && !pr.remarks) fail(400, 'Bitte in den Anmerkungen eintragen, welche Arbeiten noch offen sind.');

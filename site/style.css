@@ -658,3 +658,9 @@ button.primary.wa-btn { background: #1da851; border-color: #1da851; color: #fff;
 #sigBig { flex: 1; min-height: 0; width: 100%; background: #fff; border: 2px dashed #9aa3ab; border-radius: 10px; touch-action: none; }
 .sig-full-bar { display: flex; gap: 10px; align-items: center; }
 .sig-full-bar button { min-height: 48px; padding: 0 20px; }
+
+/* Arbeitszeit im Übergabeprotokoll */
+.proto-work { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.proto-work label { margin: 0; }
+.proto-work input { width: 100%; }
+@media (max-width: 420px) { .proto-work { grid-template-columns: 1fr 1fr; } .proto-work label:last-child { grid-column: 1 / -1; } }
