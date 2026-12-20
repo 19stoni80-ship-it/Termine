@@ -2234,7 +2234,7 @@ const CALC_SELL = [['workers', 'Mitarbeiter', ''], ['hours', 'Stunden', 'Std.'],
   ['agreedNet', 'Vereinbarter Preis netto (leer = berechnet)', '€', true]];
 const CALC_COST = [['rateCost', 'Lohn pro Stunde', '€'], ['truckCost', 'LKW und Sprit pro LKW', '€'], ['hvCost', 'Halteverbot-Gebühr', '€'],
   ['disposalCost', 'Deponie pro Tonne', '€/t'], ['otherCost', 'Sonstige Kosten', '€']];
-const calcInput = ([k, label, unit, wide], v) => `<label class="${wide ? 'wide' : ''}">${esc(label)}<span class="unit-wrap"><input type="text" inputmode="decimal" name="${k}" value="${v ? String(v).replace('.', ',') : ''}" placeholder="0">${unit ? `<span class="unit">${unit}</span>` : ''}</span></label>`;
+const calcInput = ([k, label, unit, wide], v) => `<label class="${wide ? 'wide' : ''}">${esc(label)}<span class="unit-wrap"><input type="text" inputmode="decimal" name="${esc(k)}" value="${v ? esc(String(v).replace('.', ',')) : ''}" placeholder="0">${unit ? `<span class="unit">${unit}</span>` : ''}</span></label>`;
 const subRow = (x = {}) => `<div class="sub-row"><input type="text" class="sub-name" placeholder="Firma" value="${esc(x.name || '')}">
   <span class="unit-wrap"><input type="text" inputmode="decimal" class="sub-cost" placeholder="0" value="${x.cost ? String(x.cost).replace('.', ',') : ''}"><span class="unit">€</span></span>
   <button type="button" class="sub-del" aria-label="Entfernen">×</button></div>`;

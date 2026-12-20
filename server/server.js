@@ -25,22 +25,30 @@ fs.mkdirSync(PROTO_DIR, { recursive: true });
 
 /* ---------- Speicher ---------- */
 let db = { users: [], sessions: {}, events: {}, photos: {}, files: {}, calcs: {}, calcRates: {}, company: {}, offers: {}, offerSeq: {}, videos: {}, retention: { live: false }, invoices: {}, invoiceCfg: {}, types: { seq: 0, items: {} }, absences: {}, customers: {}, times: {}, protocols: {}, push: { subs: {}, prefs: {}, sent: {} } };
-if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
+if (fs.existsSync(DB_FILE)) {
+  // kaputte Datei (z. B. Stromausfall): letzte gute Fassung nehmen, statt nicht mehr zu starten
+  let data;
+  try { data = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
+  catch (err) { console.error('db.json ist beschädigt, nehme db.json.bak:', err.message); data = JSON.parse(fs.readFileSync(DB_FILE + '.bak', 'utf8')); fs.copyFileSync(DB_FILE, DB_FILE + '.kaputt-' + Date.now()); }
+  db = { ...db, ...data };
+}
 let saveTimer = null;
+// Schreiben: erst ganz in eine neue Datei (auf die Platte gezwungen), die vorige bleibt als .bak, dann umbenennen
+function writeDb() {
+  const tmp = DB_FILE + '.tmp', fd = fs.openSync(tmp, 'w');
+  try { fs.writeSync(fd, JSON.stringify(db)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  if (fs.existsSync(DB_FILE)) fs.copyFileSync(DB_FILE, DB_FILE + '.bak');
+  fs.renameSync(tmp, DB_FILE);
+}
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const tmp = DB_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db));
-    fs.renameSync(tmp, DB_FILE);
-  }, 50);
+  // Platte voll o. Ä.: nicht abstürzen, Daten bleiben im Speicher, nächster Versuch in 30 s
+  saveTimer = setTimeout(() => { try { writeDb(); } catch (err) { console.error('Speichern fehlgeschlagen:', err.message); saveTimer = setTimeout(save, 30e3); } }, 50);
 }
-// Sofort schreiben (z. B. nach Vergabe einer Rechnungsnummer)
+// Sofort schreiben (z. B. nach Vergabe einer Rechnungsnummer); schlägt es fehl, bekommt die App einen Fehler
 function saveNow() {
   clearTimeout(saveTimer);
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db));
-  fs.renameSync(tmp, DB_FILE);
+  try { writeDb(); } catch (err) { console.error('Speichern fehlgeschlagen:', err.message); save(); throw Object.assign(new Error('Speichern am Server fehlgeschlagen. Bitte später nochmal versuchen.'), { status: 507 }); }
 }
 const newId = () => crypto.randomUUID();
 const now = () => Date.now();
@@ -68,7 +76,8 @@ const publicUser = (u, full) => full
   : { id: u.id, name: u.name, active: u.active };
 
 function cookies(req) {
-  return Object.fromEntries((req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
+  const dec = v => { try { return decodeURIComponent(v); } catch { return ''; } }; // kaputtes Cookie: wie nicht angemeldet
+  return Object.fromEntries((req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, dec(v.join('='))]));
 }
 function sessionUser(req) {
   const tok = cookies(req).termine_sid;
@@ -108,14 +117,18 @@ function send(res, code, body, headers = {}) {
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = []; let size = 0;
-    req.on('data', c => { size += c.length; if (size > limit) { reject(Object.assign(new Error('zu groß'), { status: 413 })); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    // zu groß: Rest verwerfen statt die Verbindung zu kappen, damit die App „zu groß“ anzeigen kann
+    let over = false;
+    req.on('data', c => { if (over) return; size += c.length; if (size > limit) { over = true; chunks.length = 0; reject(Object.assign(new Error('zu groß'), { status: 413 })); } else chunks.push(c); });
+    req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
     req.on('error', reject);
   });
 }
 async function readJson(req, limit = 64 * 1024) {
   const b = await readBody(req, limit);
-  try { return b.length ? JSON.parse(b.toString('utf8')) : {}; } catch { throw Object.assign(new Error('ungültige Daten'), { status: 400 }); }
+  let v; try { v = b.length ? JSON.parse(b.toString('utf8')) : {}; } catch { throw Object.assign(new Error('ungültige Daten'), { status: 400 }); }
+  if (!v || typeof v !== 'object') throw Object.assign(new Error('ungültige Daten'), { status: 400 }); // null, Zahl oder Text statt Objekt
+  return v;
 }
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
@@ -158,6 +171,8 @@ async function handle(req, res) {
     }
     return send(res, 404, { error: 'nicht gefunden' });
   }
+  // Namen, die in JavaScript-Objekten eine Sonderbedeutung haben, nie als id zulassen
+  if (p.split('/').some(s => s === '__proto__' || s === 'prototype' || s in Object.prototype)) return send(res, 404, { error: 'nicht gefunden' });
   // Schutz gegen fremde Seiten: Schreibzugriffe nur mit eigenem Header
   if (m !== 'GET' && req.headers['x-termine'] !== '1') return send(res, 403, { error: 'verboten' });
 
@@ -320,6 +335,7 @@ async function handle(req, res) {
     if (m === 'POST') {
       if (db.protocols[ev.id]) fail(409, 'Für diesen Termin gibt es schon ein unterschriebenes Protokoll.');
       const b = await readJson(req, 600 * 1024);
+      if (db.protocols[ev.id]) fail(409, 'Für diesen Termin gibt es schon ein unterschriebenes Protokoll.'); // zwei Handys gleichzeitig
       const str = (v, max) => v == null ? '' : typeof v === 'string' ? v.trim().slice(0, max) : fail(400, 'Ungültige Angaben');
       const customerName = str(b.customerName, 120);
       if (!customerName) fail(400, 'Bitte den Namen der Person eintragen, die unterschreibt.');
@@ -360,8 +376,9 @@ async function handle(req, res) {
     if (m === 'PUT') {
       const b = await readJson(req);
       const person = typeof b.person === 'string' ? b.person : '';
+      if (['__proto__', 'constructor', 'prototype'].includes(person)) fail(400, 'Diese Person ist bei dem Termin nicht eingeteilt.');
       const team = ev ? (Array.isArray(ev.people) && ev.people.length ? ev.people : [ev.person]) : [];
-      const had = db.times[eid]?.[person];
+      const had = db.times[eid] && Object.hasOwn(db.times[eid], person) ? db.times[eid][person] : undefined;
       if (!team.includes(person) && !(isAdmin && had)) fail(400, 'Diese Person ist bei dem Termin nicht eingeteilt.');
       if (!isAdmin && nameKey(person) !== nameKey(me.name)) fail(403, 'Du kannst nur deine eigenen Zeiten eintragen.');
       if (b.onlyNew === true && had) fail(409, 'Es ist schon ein Beginn eingetragen. Bitte die Seite neu laden.');
@@ -401,6 +418,15 @@ async function handle(req, res) {
       const ev = cleanEvent(id, await readJson(req), me, db.events[id]);
       // Reserviert/Fix dürfen nur Admins setzen bzw. bestätigen
       if (!isAdmin) ev.status = db.events[id]?.status || '';
+      if (!isAdmin) {
+        // Mitarbeiter: Verweise (Besichtigung, erster Tag) nur auf Termine, die sie selbst sehen, sonst kämen sie über den Verweis an fremde Fotos
+        for (const k of ['fromVisit', 'series']) {
+          const v = ev[k], old = db.events[id]?.[k];
+          if (v && v !== old && v !== id && !(Object.hasOwn(db.events, v) && canSee(db.events[v], me))) { if (old) ev[k] = old; else delete ev[k]; }
+        }
+        // neue id, an der noch Protokoll, Zeiten oder Rechnungen eines gelöschten Termins hängen
+        if (!db.events[id] && (db.protocols?.[id] || db.times?.[id] || Object.values(db.invoices).some(x => x.eventId === id))) fail(409, 'Diese Termin-Nummer ist schon vergeben. Bitte neu laden.');
+      }
       if (!canSee(ev, me)) fail(403, 'Du kannst nur Termine speichern, bei denen du selbst eingeteilt bist.');
       const before = db.events[id] ? { ...db.events[id] } : null;
       linkCustomer(ev, db.events[id]);
@@ -419,7 +445,7 @@ async function handle(req, res) {
       delete db.calcs[id]; delete db.offers[id];
       // Reservierter Folgetermin gelöscht und kein anderer da: Fotos und Videos der Besichtigung löschen
       const visit = db.events[ev0?.fromVisit];
-      if (db.retention.live && visit && visit.type === 'besichtigung' && !followUps(visit.id).length) {
+      if (db.retention.live && ORDER_TYPES.includes(ev0?.type) && visit && visit.type === 'besichtigung' && !followUps(visit.id).length) {
         const n = deleteMediaOf(visit.id); console.log(`Folgetermin gelöscht: ${n.photos} Fotos und ${n.videos} Videos der Besichtigung gelöscht`);
       }
       save();
@@ -432,7 +458,7 @@ async function handle(req, res) {
     for (const ev of Array.isArray(b.events) ? b.events : []) {
       const id = String(ev?.id || '');
       if (!/^[\w-]{1,80}$/.test(id) || db.events[id]) continue;
-      try { const c = cleanEvent(id, ev, me, null); if (canSee(c, me)) { linkCustomer(c, null); db.events[id] = c; added++; } } catch {}
+      try { const c = cleanEvent(id, ev, me, null); if (!isAdmin) { c.status = ''; delete c.fromVisit; delete c.series; } if (canSee(c, me)) { linkCustomer(c, null); db.events[id] = c; added++; } } catch {}
     }
     save();
     return send(res, 200, { added });
@@ -589,7 +615,7 @@ async function handle(req, res) {
       o.items = Array.isArray(b.items) ? b.items.slice(0, 40).map(x => ({ text: String(x?.text || '').slice(0, 300), price: Number.isFinite(Number(x?.price)) ? Math.round(Number(x.price) * 100) / 100 : 0 })) : [];
       if (old?.no) o.no = old.no;
       else { // fortlaufende Nummer pro Jahr, z. B. 2026-0007
-        const y = new Date().getFullYear();
+        const y = +viennaDay().slice(0, 4); // Jahreswechsel nach Wiener Zeit, nicht nach der Server-Uhr
         db.offerSeq[y] = (db.offerSeq[y] || 0) + 1;
         o.no = `${y}-${String(db.offerSeq[y]).padStart(4, '0')}`;
       }
@@ -871,6 +897,7 @@ async function handle(req, res) {
           if (draft) fail(409, 'Erst ausstellen');
           if (inv.pdf) fail(409, 'Das PDF ist schon gespeichert');
           const buf = await readBody(req, 10 * 1024 * 1024);
+          if (inv.pdf) fail(409, 'Das PDF ist schon gespeichert'); // gleichzeitig zweimal gesendet
           if (buf.length < 5 || buf.subarray(0, 5).toString('latin1') !== '%PDF-') fail(400, 'Nur PDF-Dateien');
           // Erst ganz schreiben, dann umbenennen; eine halbe Datei von früher wird ersetzt
           fs.writeFileSync(file + '.tmp', buf);
@@ -1293,8 +1320,8 @@ const canSee = (ev, u) => u.role === 'admin' || (assigned(ev, u) && ev.status !=
 // Noch nicht gespeicherter (neuer) Termin: erlaubt, damit man beim Anlegen schon Fotos machen kann.
 function canUseData(eventId, u) {
   if (u.role === 'admin') return true;
-  const ev = db.events[eventId];
-  if (!ev) return true;
+  const ev = Object.hasOwn(db.events, eventId) ? db.events[eventId] : null;
+  if (!ev) return false; // unbekannter Termin: nur Admins
   if (canSee(ev, u)) return true;
   return Object.values(db.events).some(x => (x.fromVisit === eventId || x.series === eventId) && canSee(x, u));
 }
