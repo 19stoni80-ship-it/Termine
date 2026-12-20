@@ -475,7 +475,7 @@ async function handle(req, res) {
       if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) fail(400, 'Nur JPEG-Fotos');
       const id = newId();
       fs.writeFileSync(path.join(PHOTO_DIR, id + '.jpg'), buf);
-      db.photos[id] = { id, eventId, created: now(), by: me.name, size: buf.length };
+      db.photos[id] = { id, eventId, created: now(), by: me.name, byId: me.id, size: buf.length };
       if (db.events[eventId]) db.events[eventId].photos = Object.values(db.photos).filter(x => x.eventId === eventId).length;
       save();
       return send(res, 200, { photo: db.photos[id] });
@@ -924,7 +924,7 @@ async function handle(req, res) {
       if (buf.length < 5 || buf.subarray(0, 5).toString('latin1') !== '%PDF-') fail(400, 'Nur PDF-Dateien');
       const id = newId();
       fs.writeFileSync(path.join(FILE_DIR, id + '.pdf'), buf);
-      db.files[id] = { id, eventId, name, created: now(), by: me.name, size: buf.length };
+      db.files[id] = { id, eventId, name, created: now(), by: me.name, byId: me.id, size: buf.length };
       countFiles(eventId); save();
       return send(res, 200, { file: db.files[id] });
     }
@@ -1322,7 +1322,9 @@ const canSee = (ev, u) => u.role === 'admin' || (assigned(ev, u) && ev.status !=
 function canUseData(eventId, u) {
   if (u.role === 'admin') return true;
   const ev = Object.hasOwn(db.events, eventId) ? db.events[eventId] : null;
-  if (!ev) return false; // unbekannter Termin: nur Admins
+  // noch nicht gespeicherter Termin: nur, wenn alles daran von diesem Mitarbeiter selbst hochgeladen wurde
+  // (Reste gelöschter Termine bleiben so für Mitarbeiter unerreichbar)
+  if (!ev) return [db.photos, db.files, db.videos].every(c => Object.values(c).every(x => x.eventId !== eventId || x.byId === u.id));
   if (canSee(ev, u)) return true;
   return Object.values(db.events).some(x => (x.fromVisit === eventId || x.series === eventId) && canSee(x, u));
 }
