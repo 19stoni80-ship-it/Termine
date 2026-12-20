@@ -29,7 +29,7 @@ if (fs.existsSync(DB_FILE)) {
   // kaputte Datei (z. B. Stromausfall): letzte gute Fassung nehmen, statt nicht mehr zu starten
   let data;
   try { data = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
-  catch (err) { console.error('db.json ist beschädigt, nehme db.json.bak:', err.message); data = JSON.parse(fs.readFileSync(DB_FILE + '.bak', 'utf8')); fs.copyFileSync(DB_FILE, DB_FILE + '.kaputt-' + Date.now()); }
+  catch (err) { console.error('db.json ist beschädigt, nehme db.json.bak:', err.message); data = JSON.parse(fs.readFileSync(DB_FILE + '.bak', 'utf8')); fs.renameSync(DB_FILE, DB_FILE + '.kaputt-' + Date.now()); } // weggeräumt, damit das nächste Speichern die gute .bak nicht überschreibt
   db = { ...db, ...data };
 }
 let saveTimer = null;

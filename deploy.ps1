@@ -16,7 +16,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host 'Keine Verbindung zum Server (SSH-Eintrag 
 Step 'Schritt 2: Dateien auf den Server kopieren'
 ssh $HostAlias "mkdir -p $Remote"
 Push-Location $Here
-tar -czf "$env:TEMP\termine-site.tgz" site server Dockerfile compose.yml deploy/caddy-add.sh
+tar -czf "$env:TEMP\termine-site.tgz" site server Dockerfile Caddyfile compose.yml deploy/caddy-add.sh
 Pop-Location
 scp "$env:TEMP\termine-site.tgz" "${HostAlias}:$Remote/termine-site.tgz"
 Remove-Item "$env:TEMP\termine-site.tgz"
