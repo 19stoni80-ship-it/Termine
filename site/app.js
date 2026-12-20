@@ -339,7 +339,7 @@ function openForm(ev, preset = {}) {
   form.querySelectorAll('.extra [name]').forEach(el => el.value = base[el.name] || '');
   form.querySelectorAll('.invalid').forEach(el => el.classList.remove('invalid'));
   $('#formError').hidden = true;
-  $('#btnDelete').hidden = !ev;
+  $('#btnDelete').hidden = !ev || me?.role !== 'admin';
   formEventId = ev?.id || newId(); formIsNew = !ev;
   renderFormPhotos(); renderFormFiles(); renderFormVideos();
   $('#dlgEvent').showModal();
@@ -710,6 +710,7 @@ let detailId = null;
 async function openDetail(id) {
   const ev = events.find(x => x.id === id); if (!ev) return;
   detailId = id;
+  $('#btnDetailDelete').hidden = me?.role !== 'admin';
   const t = typeById(ev.type);
   const sections = [];
   const sec = (title, body, cls = '') => body && sections.push(`<section class="d-sec ${cls}">${title ? `<div class="d-title">${title}</div>` : ''}${body}</section>`);

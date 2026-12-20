@@ -436,6 +436,7 @@ async function handle(req, res) {
       return send(res, 200, { event: ev });
     }
     if (m === 'DELETE') {
+      if (!isAdmin) fail(403, 'Termine löschen dürfen nur Admins.');
       const ev0 = db.events[id];
       delete db.events[id];
       if (ev0) pushEventChange(ev0, null, me);
