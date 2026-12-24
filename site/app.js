@@ -1230,12 +1230,13 @@ $('#btnPartnerCancel').onclick = () => $('#dlgPartner').close();
 async function afterPartner(p) { await renderPartners(); loadPartnerDays().catch(() => {}); if (p) openPartner(p); else $('#dlgPartner').close(); }
 pForm.addEventListener('submit', async e => {
   e.preventDefault();
-  const btn = pForm.querySelector('[type=submit]'), isNew = !partnerCur; btn.disabled = true; partnerErr('');
+  const btn = pForm.querySelector('[type=submit]'), isNew = !partnerCur, label = btn.textContent; btn.disabled = true; partnerErr('');
+  if (pForm.feedUrl.value.trim()) btn.textContent = 'Lädt …'; // der Kalender des Partners wird gleich abgerufen
   try {
     const { partner: p } = await api(isNew ? 'POST' : 'PATCH', '/api/partners' + (isNew ? '' : '/' + partnerCur.id), { name: pForm.name.value, color: pForm.color.value, level: pForm.level.value, feedUrl: pForm.feedUrl.value.trim(), showTitle: pForm.showTitle.checked });
     await afterPartner(isNew || p.error ? p : null); // neu: offen lassen, damit man den Link gleich verschicken kann
     if (p.feedUrl && p.error) partnerErr('Gespeichert, aber der Kalender des Partners lässt sich nicht laden: ' + p.error);
-  } catch (err) { partnerErr(err.message); } finally { btn.disabled = false; }
+  } catch (err) { partnerErr(err.message); } finally { btn.disabled = false; btn.textContent = label; }
 });
 async function copyText(btn, text) {
   try { await navigator.clipboard.writeText(text); const t = btn.textContent; btn.textContent = '✓ Kopiert'; setTimeout(() => { btn.textContent = t; }, 1500); }

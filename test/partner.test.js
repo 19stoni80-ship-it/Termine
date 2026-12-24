@@ -105,3 +105,10 @@ test('zwei Firmen verbunden: beide Richtungen, nichts Geheimes, sperren und erne
   assert.equal((await a('GET', '/api/partners', undefined, '')).status, 401);
   assert.equal((await a('DELETE', '/api/partners/' + pa.id)).status, 200); assert.deepEqual((await a('GET', '/api/partner-days')).data, { partners: [], days: [] });
 });
+test('Terminarten mit Auftraggeber-Namen gehen nur als „belegt“ hinaus', async () => {
+  const a = await start(2); const day = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+  for (const [i, t] of ['wlb', 'dove', 'punsch', 'wahlplakat', 'transport'].entries()) assert.equal((await a('PUT', '/api/events/k' + i, ev({ date: day, type: t }))).status, 200);
+  const pa = (await a('POST', '/api/partners', { name: 'X', color: '#0f766e' })).data.partner;
+  const raw = (await a('GET', `/api/partner-feed/${pa.token}.ics`, undefined, '')).data;
+  assert.doesNotMatch(raw, /WLB|Dove|Punsch|Wahlplakat/i); assert.match(raw, /KIND:Transport/); assert.match(raw, /: belegt/);
+});

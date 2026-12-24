@@ -185,7 +185,7 @@ async function handle(req, res) {
     const pt = Object.values(db.partners).find(x => x.token === fr[1]);
     if (!pt || pt.level === 'off') fail(404, 'Dieser Link gilt nicht mehr');
     if (!pt.seen || now() - pt.seen > 3600e3) { pt.seen = now(); save(); }
-    const today = viennaDay(), days = partner.shareDays(Object.values(db.events), pt.level, TYPE_LABEL, partner.addDays(today, -31), partner.addDays(today, 400));
+    const today = viennaDay(), days = partner.shareDays(Object.values(db.events), pt.level, PARTNER_LABEL, partner.addDays(today, -31), partner.addDays(today, 400));
     return send(res, 200, Buffer.from(partner.toIcs(days, companyNow().name, pt.id)), { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="belegt.ics"', 'X-Robots-Tag': 'noindex' });
   }
 
@@ -1259,6 +1259,9 @@ function pushReminders() {
 }
 setInterval(pushReminders, 60 * 1000).unref();
 /* ---------- Terminarten ---------- */
+// Terminarten, die nach dem Auftraggeber heißen: Partner sehen dort nur „belegt“
+const CUSTOMER_TYPES = ['wlb', 'dove', 'punsch', 'wahlplakat'];
+const PARTNER_LABEL = id => CUSTOMER_TYPES.includes(id) ? '' : TYPE_LABEL(id);
 const BUILTIN_TYPES = { uebersiedlung: 'Übersiedlung', transport: 'Transport', hv: 'HV aufstellen', punsch: 'Punschlieferungen', raeumung: 'Räumungen',
   besichtigung: 'Besichtigung', dove: 'Dove Tour', wahlplakat: 'Wahlplakatständer', wlb: 'WLB', angebot: 'Angebot schreiben', lager: 'Lager' };
 // Arten mit eigener Logik in der App: Felder bleiben fest
